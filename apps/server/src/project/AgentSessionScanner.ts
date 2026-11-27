@@ -249,6 +249,8 @@ export class AgentSessionScanner extends Context.Service<
     readonly recentThreads: (
       workspaceRoot: string,
       completedSources?: ReadonlyArray<AgentSessionImportSource>,
+      instanceId?: ProviderInstanceId,
+      sessionId?: string,
     ) => Stream.Stream<AgentSessionRecentThread, AgentSessionScanError>;
   }
 >()("t3/project/AgentSessionScanner") {}
@@ -1897,7 +1899,10 @@ export const make = Effect.gen(function* () {
     }));
   });
 
-  const collectCandidates = Effect.fn("AgentSessionScanner.collectCandidates")(function* () {
+  const collectCandidates = Effect.fn("AgentSessionScanner.collectCandidates")(function* (
+    selectedInstanceId?: ProviderInstanceId,
+    selectedSessionId?: string,
+  ) {
     const settings = yield* serverSettings.getSettings.pipe(
       Effect.mapError((cause) => new AgentSessionScanError({ operation: "read-settings", cause })),
     );
@@ -1952,6 +1957,7 @@ export const make = Effect.gen(function* () {
       const homes: Array<{ homePath: string; providerInstanceId: ProviderInstanceId }> = [];
       const seenHomes = new Set<string>();
       for (const { instanceId, config: instance } of instances) {
+        if (selectedInstanceId !== undefined && instanceId !== selectedInstanceId) continue;
         const environmentHome = (name: "CLAUDE_CONFIG_DIR" | "CODEX_HOME") => {
           const configured = instance.environment?.findLast(
             (variable) => variable.name === name,
@@ -2051,7 +2057,19 @@ export const make = Effect.gen(function* () {
       if (transcriptCandidates.length > MAX_TRANSCRIPTS_PER_SOURCE) {
         truncated = true;
       }
-      const selectedTranscripts = selectMetadataTranscripts(transcriptCandidates);
+      const recentTranscripts = selectMetadataTranscripts(transcriptCandidates);
+      const selectedTranscripts =
+        source === "codex" && selectedSessionId !== undefined
+          ? Array.from(
+              new Set([
+                ...transcriptCandidates.filter(
+                  (transcript) =>
+                    CODEX_ROLLOUT_ID_PATTERN.exec(transcript.filePath)?.[1] === selectedSessionId,
+                ),
+                ...recentTranscripts,
+              ]),
+            ).slice(0, MAX_TRANSCRIPTS_PER_SOURCE)
+          : recentTranscripts;
       const metadataBudget: MetadataReadBudget = {
         bytesRemaining: MAX_METADATA_BYTES_PER_SOURCE,
         operationsRemaining: MAX_METADATA_OPERATIONS_PER_SOURCE,
@@ -2175,6 +2193,8 @@ export const make = Effect.gen(function* () {
   const prepareRecentThreads = Effect.fn("AgentSessionScanner.prepareRecentThreads")(function* (
     workspaceRoot: string,
     completedSources: ReadonlyArray<AgentSessionImportSource>,
+    instanceId: ProviderInstanceId | undefined,
+    sessionId: string | undefined,
   ) {
     const root = path.resolve(expandHomePath(workspaceRoot, homeDir));
     const realRoot = yield* fileSystem.realPath(root).pipe(Effect.orElseSucceed(() => root));
@@ -2186,10 +2206,12 @@ export const make = Effect.gen(function* () {
     const cutoffMs = nowMs - RECENT_THREAD_WINDOW_MS;
 
     // Imports recorded since a budget-truncated collection can free budget for transcripts it cut off.
-    if (cachedCandidates === null || cachedCandidates.metadataTruncated) {
-      cachedCandidates = yield* collectCandidates();
-    }
-    const { candidates } = cachedCandidates;
+    const { candidates } =
+      instanceId !== undefined
+        ? yield* collectCandidates(instanceId, sessionId)
+        : cachedCandidates === null || cachedCandidates.metadataTruncated
+          ? (cachedCandidates = yield* collectCandidates())
+          : cachedCandidates;
 
     // The scan counts a linked worktree's sessions toward its main checkout, so import them with it.
     const candidateDirectories = candidates.flatMap((candidate) => {
@@ -2243,11 +2265,16 @@ export const make = Effect.gen(function* () {
       for (const transcript of candidate.transcripts) {
         if (
           transcript.mtimeMs === null ||
-          transcript.mtimeMs < cutoffMs ||
+          (sessionId === undefined && transcript.mtimeMs < cutoffMs) ||
           transcript.mtimeMs > nowMs
         ) {
           continue;
         }
+        const codexSessionId =
+          sessionId !== undefined && candidate.source === "codex"
+            ? CODEX_ROLLOUT_ID_PATTERN.exec(transcript.filePath)?.[1]
+            : undefined;
+        if (codexSessionId !== undefined && codexSessionId !== sessionId) continue;
         eligibleTranscripts.push({
           candidate,
           transcript: { ...transcript, mtimeMs: transcript.mtimeMs },
@@ -2424,6 +2451,9 @@ export const make = Effect.gen(function* () {
           if (parsedThread === null) {
             return Option.some<AgentSessionRecentThread>({ _tag: "Skipped" });
           }
+          if (sessionId !== undefined && parsedThread.providerSessionId !== sessionId) {
+            return Option.none<AgentSessionRecentThread>();
+          }
           // Unusable transcripts still cost bytes, but charging a slot would block older
           // sessions on every retry because those files are never recorded as imported.
           transcriptsRemaining -= 1;
@@ -2464,7 +2494,9 @@ export const make = Effect.gen(function* () {
   const recentThreads: AgentSessionScanner["Service"]["recentThreads"] = (
     workspaceRoot,
     completedSources = [],
-  ) => Stream.unwrap(prepareRecentThreads(workspaceRoot, completedSources));
+    instanceId,
+    sessionId,
+  ) => Stream.unwrap(prepareRecentThreads(workspaceRoot, completedSources, instanceId, sessionId));
 
   return AgentSessionScanner.of({ scan, recentThreads });
 });

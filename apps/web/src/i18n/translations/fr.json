@@ -13043,5 +13043,13 @@
   "95435f0b59cb2193": "Aperçu audio",
   "4a12506938295127": "Saisissez d’abord {field}.",
   "5807c08e225c6b3d": "Télécharger",
-  "0d50b5bfe7151ece": "Impossible de télécharger le fichier"
+  "0d50b5bfe7151ece": "Impossible de télécharger le fichier",
+  "8e335bcbff42e750": "Import conversation",
+  "fd55d5b7bdd746f0": "Could not list conversations.",
+  "9d4e3f83114efd4a": "Could not import this conversation.",
+  "ec9fd19420637f90": "Choose a CLI",
+  "c2dc5920882459da": "No CLI with importable history is available.",
+  "3b913e619c80822b": "No conversations found for this project.",
+  "6a476d2b3671bd21": "Paste a thread ID",
+  "7b24be8e29a2efc5": "Copy thread ID"
 }

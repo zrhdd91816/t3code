@@ -1,5 +1,11 @@
 import * as Schema from "effect/Schema";
-import { IsoDateTime, NonNegativeInt, ProjectId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import {
+  IsoDateTime,
+  NonNegativeInt,
+  ProjectId,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "./baseSchemas.ts";
 import { ProviderInstanceId } from "./providerInstance.ts";
 
 export const AgentSessionSource = Schema.Literals(["claudeAgent", "codex", "pi"]);
@@ -48,9 +54,32 @@ export const AgentSessionScanResult = Schema.Struct({
 });
 export type AgentSessionScanResult = typeof AgentSessionScanResult.Type;
 
+const AgentSessionSelection = Schema.Struct({
+  instanceId: ProviderInstanceId,
+  sessionId: TrimmedNonEmptyString,
+});
+
+export const AgentSessionListInput = Schema.Struct({
+  projectId: ProjectId,
+  instanceId: ProviderInstanceId,
+});
+export type AgentSessionListInput = typeof AgentSessionListInput.Type;
+
+export const AgentSessionListResult = Schema.Struct({
+  sessions: Schema.Array(
+    Schema.Struct({
+      sessionId: TrimmedNonEmptyString,
+      title: Schema.String,
+      updatedAt: IsoDateTime,
+      importedThreadId: Schema.NullOr(ThreadId),
+    }),
+  ).check(Schema.isMaxLength(200)),
+});
+
 export const AgentSessionImportInput = Schema.Struct({
   projectId: ProjectId,
   expectedWorkspaceRoot: Schema.optional(TrimmedNonEmptyString),
+  selection: Schema.optionalKey(AgentSessionSelection),
 });
 export type AgentSessionImportInput = typeof AgentSessionImportInput.Type;
 
@@ -75,6 +104,7 @@ export class AgentSessionImportProjectChangedError extends Schema.TaggedError<Ag
 export const AgentSessionImportResult = Schema.Struct({
   importedCount: NonNegativeInt,
   skippedCount: NonNegativeInt,
+  threadId: Schema.optionalKey(ThreadId),
 });
 export type AgentSessionImportResult = typeof AgentSessionImportResult.Type;
 

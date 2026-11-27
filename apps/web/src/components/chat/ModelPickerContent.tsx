@@ -2,6 +2,7 @@ import { T, useGT, useLocale, useMessages } from "gt-react";
 import { useLegendListRef } from "~/hooks/useLegendListRef";
 import {
   ANTIGRAVITY_DEFAULT_MODEL,
+  ANTIGRAVITY_LOCAL_HISTORY_INSTANCE_ID,
   type ProviderInstanceId,
   type EnvironmentId,
   type ProviderDriverKind,
@@ -377,13 +378,18 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     searchInputRef,
     keybindings: providedKeybindings,
     modelOptionsByInstance,
-    instanceEntries,
     getModelDisabledReason,
     onInstanceModelChange,
     onToggleModel,
     onRequestClose,
     onOpenProviderSetup,
   } = props;
+  const instanceEntries =
+    props.activeInstanceId === ANTIGRAVITY_LOCAL_HISTORY_INSTANCE_ID
+      ? props.instanceEntries
+      : props.instanceEntries.filter(
+          (entry) => entry.instanceId !== ANTIGRAVITY_LOCAL_HISTORY_INSTANCE_ID,
+        );
   const [searchQuery, setSearchQuery] = useState("");
   const modelListRef = useRef<LegendListRef | null>(null);
   const pickerContentRef = useRef<HTMLDivElement>(null);

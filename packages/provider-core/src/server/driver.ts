@@ -74,6 +74,10 @@ export interface ProviderInstance {
   readonly orchestrationAdapter: ProviderAdapter.ProviderAdapterV2["Service"];
   readonly textGeneration: ProviderTextGeneration;
   readonly auth?: ProviderAuthController;
+  readonly acpSessionListing?: (input: {
+    readonly cwd: string;
+    readonly cursor?: string;
+  }) => Effect.Effect<AcpRegistryListSessionsResult, AcpRegistryOperationError>;
   readonly acpSessionManagement?: {
     readonly listSessions: (input: {
       readonly cwd: string;

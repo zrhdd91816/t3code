@@ -112,7 +112,7 @@ export interface AcpSessionRuntimeOptions {
   readonly spawn: AcpSpawnInput;
   readonly cwd: string;
   readonly resumeSessionId?: string;
-  readonly resumeMethod?: "load" | "resume";
+  readonly resumeMethod?: "load" | "resume" | "load-or-resume";
   readonly sessionLoadTimeout?: Duration.Input;
   readonly sessionLoadReplayIdleGap?: Duration.Input;
   // Treat replay going quiet as loaded, for agents whose session/load may never reply.
@@ -2463,6 +2463,18 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       const additionalDirectories = sessionSetupFields(initializeResult);
       if (options.resumeSessionId) {
         sessionId = options.resumeSessionId;
+        const canResume = initializeResult.agentCapabilities?.sessionCapabilities?.resume != null;
+        const resumePayload = {
+          sessionId,
+          cwd: options.cwd,
+          ...additionalDirectories,
+          mcpServers: sessionMcpServers(initializeResult),
+        } satisfies EffectAcpSchema.ResumeSessionRequest;
+        const resume = runLoggedRequest(
+          "session/resume",
+          resumePayload,
+          withStartupTimeout("session/resume", acp.agent.resumeSession(resumePayload)),
+        );
         if (
           initializeResult.agentCapabilities?.loadSession === true &&
           options.resumeMethod !== "resume"
@@ -2473,19 +2485,21 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
             ...additionalDirectories,
             mcpServers: sessionMcpServers(initializeResult),
           } satisfies EffectAcpSchema.LoadSessionRequest;
-          sessionSetupResult = yield* runLoadSessionWithReplayIdle(loadPayload, initializeResult);
-        } else if (initializeResult.agentCapabilities?.sessionCapabilities?.resume != null) {
-          const resumePayload = {
-            sessionId,
-            cwd: options.cwd,
-            ...additionalDirectories,
-            mcpServers: sessionMcpServers(initializeResult),
-          } satisfies EffectAcpSchema.ResumeSessionRequest;
-          sessionSetupResult = yield* runLoggedRequest(
-            "session/resume",
-            resumePayload,
-            withStartupTimeout("session/resume", acp.agent.resumeSession(resumePayload)),
+          sessionSetupResult = yield* runLoadSessionWithReplayIdle(
+            loadPayload,
+            initializeResult,
+          ).pipe(
+            Effect.catchIf(
+              (error) =>
+                options.resumeMethod === "load-or-resume" &&
+                canResume &&
+                error._tag === "AcpRequestError" &&
+                error.code === -32002,
+              () => resume,
+            ),
           );
+        } else if (canResume) {
+          sessionSetupResult = yield* resume;
         } else {
           return yield* new EffectAcpErrors.AcpRequestError({
             code: -32601,

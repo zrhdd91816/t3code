@@ -1,4 +1,5 @@
 import {
+  ANTIGRAVITY_DEFAULT_MODEL,
   AcpRegistryOperationError,
   CommandId,
   ThreadId,
@@ -46,6 +47,13 @@ export class AcpRegistrySessions extends Context.Service<
       {
         readonly instance: ProviderInstance;
         readonly manager: NonNullable<ProviderInstance["acpSessionManagement"]>;
+      },
+      AcpRegistryOperationError
+    >;
+    readonly sessionListing: (instanceId: ProviderInstanceId) => Effect.Effect<
+      {
+        readonly instance: ProviderInstance;
+        readonly listSessions: NonNullable<ProviderInstance["acpSessionListing"]>;
       },
       AcpRegistryOperationError
     >;
@@ -125,7 +133,7 @@ const make = Effect.gen(function* () {
     );
   });
 
-  const sessionManager = Effect.fn("AcpRegistrySessions.sessionManager")(function* (
+  const getInstance = Effect.fn("AcpRegistrySessions.getInstance")(function* (
     instanceId: ProviderInstanceId,
   ) {
     const instance = yield* providerInstances.getInstance(instanceId);
@@ -135,6 +143,13 @@ const make = Effect.gen(function* () {
         message: `Provider instance ${instanceId} was not found.`,
       });
     }
+    return instance;
+  });
+
+  const sessionManager = Effect.fn("AcpRegistrySessions.sessionManager")(function* (
+    instanceId: ProviderInstanceId,
+  ) {
+    const instance = yield* getInstance(instanceId);
     if (instance.acpSessionManagement === undefined) {
       return yield* new AcpRegistryOperationError({
         reason: "session_list_unsupported",
@@ -144,11 +159,25 @@ const make = Effect.gen(function* () {
     return { instance, manager: instance.acpSessionManagement };
   });
 
+  const sessionListing = Effect.fn("AcpRegistrySessions.sessionListing")(function* (
+    instanceId: ProviderInstanceId,
+  ) {
+    const instance = yield* getInstance(instanceId);
+    const listSessions = instance.acpSessionListing ?? instance.acpSessionManagement?.listSessions;
+    if (listSessions === undefined) {
+      return yield* new AcpRegistryOperationError({
+        reason: "session_list_unsupported",
+        message: `Provider instance ${instanceId} does not expose ACP session listing.`,
+      });
+    }
+    return { instance, listSessions };
+  });
+
   const importSession = Effect.fn("AcpRegistrySessions.importSession")(function* (
     input: AcpRegistryImportSessionInput,
   ) {
     const { workspaceRoot } = yield* project(input.projectId);
-    const { instance } = yield* sessionManager(input.instanceId);
+    const { instance } = yield* sessionListing(input.instanceId);
     const providerSnapshot = yield* instance.snapshot.getSnapshot;
     if (
       providerSnapshot.nativeSessions?.canLoad !== true &&
@@ -204,7 +233,27 @@ const make = Effect.gen(function* () {
     const model =
       provider?.models.find((candidate) => candidate.isDefault)?.slug ??
       provider?.models[0]?.slug ??
-      "default";
+      (instance.driverKind === "antigravity" ? ANTIGRAVITY_DEFAULT_MODEL : "default");
+    const modelSelection = { instanceId: input.instanceId, model };
+    if (input.verifySessionId) {
+      yield* agentSessionImporter
+        .verifyNativeSession({
+          threadId,
+          workspaceRoot,
+          modelSelection,
+          nativeThreadId: input.sessionId,
+        })
+        .pipe(
+          Effect.mapError(
+            (cause) =>
+              new AcpRegistryOperationError({
+                reason: "session_import_failed",
+                message: "Could not open the supplied session ID in the selected CLI.",
+                cause,
+              }),
+          ),
+        );
+    }
     const commandId = CommandId.make(yield* random.uuidV4());
     const launched = yield* Effect.result(
       startup.enqueueCommand(
@@ -213,7 +262,7 @@ const make = Effect.gen(function* () {
           threadId,
           projectId: input.projectId,
           title: input.title ?? "Imported ACP session",
-          modelSelection: { instanceId: input.instanceId, model },
+          modelSelection,
           runtimeMode: "approval-required",
           interactionMode: "default",
           workspaceStrategy: { type: "root" },
@@ -265,7 +314,13 @@ const make = Effect.gen(function* () {
     return { threadId, imported: true } as const;
   }, coordinator.withSessionMutation);
 
-  return AcpRegistrySessions.of({ project, sessionManager, findOwner, importSession });
+  return AcpRegistrySessions.of({
+    project,
+    sessionManager,
+    sessionListing,
+    findOwner,
+    importSession,
+  });
 });
 
 export const layer = Layer.effect(AcpRegistrySessions, make);

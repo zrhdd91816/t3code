@@ -1,5 +1,7 @@
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import {
+  AcpRegistryListSessionsResult,
+  AcpRegistryOperationError,
   AntigravitySettings,
   ProviderDriverKind,
   ProviderSetupError,
@@ -7,6 +9,7 @@ import {
   settingsSecretLiteral,
 } from "@t3tools/contracts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
 import {
@@ -164,7 +167,11 @@ export const AntigravityDriver: ProviderDriver<
       gcpProject: settings.gcpProject,
       gcpLocation: settings.gcpLocation,
     };
-    const authConfigIssue = antigravityAuthConfigIssue(auth);
+    const useLocalCliProfile = settings.useLocalCliProfile;
+    const authConfigIssue =
+      useLocalCliProfile && auth.authMethod !== "oauth-personal"
+        ? "Local Antigravity history requires the Google account sign-in method."
+        : antigravityAuthConfigIssue(auth);
     const processEnvironment = yield* mergeProviderInstanceEnvironment(environment);
     const userHome = resolveAntigravityUserHome(
       yield* HostProcess.Platform,
@@ -223,7 +230,23 @@ export const AntigravityDriver: ProviderDriver<
     });
     const classifyModels = (draft: ServerProviderDraft) =>
       currentCatalog.pipe(
-        Effect.map((catalog) => stampIdentity(ModelCatalog.applyModelCatalog(draft, catalog))),
+        Effect.map((catalog) =>
+          stampIdentity(
+            ModelCatalog.applyModelCatalog(
+              useLocalCliProfile
+                ? {
+                    ...draft,
+                    setup: { canAuthenticate: false, canInstall: false },
+                    auth: { ...draft.auth, canLogout: false },
+                    ...(draft.installed && enabled
+                      ? { nativeSessions: { canList: true, canLoad: true, canResume: true } }
+                      : {}),
+                  }
+                : draft,
+              catalog,
+            ),
+          ),
+        ),
       );
 
     const prepareSpawn = Effect.fn("AntigravityDriver.prepareSpawn")(function* (
@@ -256,6 +279,18 @@ export const AntigravityDriver: ProviderDriver<
             }),
         ),
       );
+      if (useLocalCliProfile) {
+        return {
+          executable,
+          spawn: {
+            command: executable.executablePath,
+            args: ["acp"],
+            cwd,
+            env: { ...baseEnv, AGY_CLI_DISABLE_AUTO_UPDATE: "true" },
+            extendEnv: false,
+          },
+        };
+      }
       const profile = yield* prepareAntigravityProfile({
         profileDirectory,
         baseEnv: processEnvironment,
@@ -384,6 +419,7 @@ export const AntigravityDriver: ProviderDriver<
       const runtime = yield* makeAntigravityAcpRuntime({
         ...runtimeInput,
         authMethod: auth.authMethod,
+        ...(useLocalCliProfile ? { useCachedLoginOnly: true } : {}),
         childProcessSpawner: spawner,
         spawn,
       }).pipe(Effect.provideService(SecureRandom.SecureRandom, random));
@@ -682,6 +718,57 @@ export const AntigravityDriver: ProviderDriver<
       ),
     );
     const defaultModel = currentCatalog.pipe(Effect.map((catalog) => catalog?.defaultChatModel));
+    const listLocalSessions = Effect.fn("AntigravityDriver.listLocalSessions")(
+      function* ({ cwd, cursor }: { readonly cwd: string; readonly cursor?: string }) {
+        const runtime = yield* makeRuntime({ cwd, mcpServers: [] });
+        const initialized = yield* runtime.initialize();
+        const listed = yield* runtime.listSessions(cursor);
+        const workspaceRoot = normalizeProjectPathForComparison(cwd);
+        return AcpRegistryListSessionsResult.make({
+          sessions: listed.sessions.slice(0, 256).flatMap((session) => {
+            const sessionId = session.sessionId.trim();
+            const sessionCwd = session.cwd.trim();
+            const sessionRoot = normalizeProjectPathForComparison(
+              sessionCwd.replace(/^\/(?=[a-z]:[\\/])/i, ""),
+            );
+            if (
+              !sessionId ||
+              sessionId.length > 1024 ||
+              sessionCwd.length > 4096 ||
+              sessionRoot !== workspaceRoot
+            ) {
+              return [];
+            }
+            return [
+              {
+                sessionId,
+                cwd: sessionCwd,
+                additionalDirectories: [],
+                title: session.title?.trim().slice(0, 1024) || null,
+                updatedAt: session.updatedAt?.slice(0, 128) || null,
+                importedThreadId: null,
+              },
+            ];
+          }),
+          nextCursor: listed.nextCursor?.slice(0, 2048) || null,
+          canLoad: initialized.agentCapabilities?.loadSession === true,
+          canResume: initialized.agentCapabilities?.sessionCapabilities?.resume != null,
+          canDelete: false,
+        });
+      },
+      Effect.scoped,
+      Effect.timeout("20 seconds"),
+      Effect.mapError(
+        (cause) =>
+          new AcpRegistryOperationError({
+            reason: "probe_failed",
+            message: isAntigravitySignInRequiredError(cause)
+              ? "Sign in to the installed Antigravity CLI to list its local conversations."
+              : "Could not list local Antigravity conversations.",
+            cause,
+          }),
+      ),
+    );
     const orchestrationAdapter = yield* makeAntigravityAdapterV2({
       instanceId,
       selfInvocation,
@@ -805,8 +892,9 @@ export const AntigravityDriver: ProviderDriver<
             ),
       orchestrationAdapter,
       textGeneration,
-      auth: authFlow.controller,
-      refreshModels,
+      ...(useLocalCliProfile
+        ? { acpSessionListing: listLocalSessions }
+        : { auth: authFlow.controller, refreshModels }),
     } satisfies ProviderInstance;
   }),
 };

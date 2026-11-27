@@ -43,7 +43,6 @@ export interface AntigravityAcpRuntimeInput extends Omit<
   | "clientCapabilities"
   | "clientInfo"
   | "onStderr"
-  | "resumeMethod"
   | "sessionMeta"
   | "transformSessionUpdate"
   | "transformStdout"
@@ -56,6 +55,7 @@ export interface AntigravityAcpRuntimeInput extends Omit<
   /** Conversational sessions only; helpers and probes leave the system prompt untouched. */
   readonly sessionSystemPromptAppend?: string;
   readonly authMethod?: AntigravityAuthMethod;
+  readonly useCachedLoginOnly?: boolean;
 }
 
 function parseAntigravityVersion(version: string | null | undefined) {
@@ -120,8 +120,9 @@ export const makeAntigravityAcpRuntime = Effect.fn("makeAntigravityAcpRuntime")(
     AcpSessionRuntime.layer({
       ...input,
       authMethodId: input.authMethod ?? "oauth-personal",
-      authenticateEagerly: true,
-      resumeMethod: "resume",
+      authenticateEagerly: input.useCachedLoginOnly !== true,
+      ...(input.useCachedLoginOnly ? { authenticateOnAuthRequired: false } : {}),
+      resumeMethod: input.resumeMethod ?? "resume",
       cancelBehavior: "wait-for-prompt",
       clientInfo: { name: "t3-code", title: "T3 Code", version: packageJson.version },
       sessionMeta: (initializeResult) =>

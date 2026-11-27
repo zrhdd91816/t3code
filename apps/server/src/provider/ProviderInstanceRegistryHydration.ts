@@ -1,4 +1,5 @@
 import {
+  ANTIGRAVITY_LOCAL_HISTORY_INSTANCE_ID,
   defaultInstanceIdForDriver,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -81,6 +82,26 @@ export const deriveProviderInstanceConfigMap = (
           : {}),
       };
     }
+  }
+
+  const antigravity = merged.antigravity;
+  const config = antigravity?.config as Record<string, unknown> | undefined;
+  if (
+    antigravity?.driver === "antigravity" &&
+    resolveProviderInstanceEnabled(antigravity) &&
+    config?.enableLocalCliHistory === true
+  ) {
+    // 保留导入会话使用的原生登录和实例 ID，普通新会话仍使用原来的提供方。
+    merged[ANTIGRAVITY_LOCAL_HISTORY_INSTANCE_ID] = {
+      driver: antigravity.driver,
+      enabled: true,
+      displayName: "Antigravity",
+      ...(antigravity.environment === undefined ? {} : { environment: antigravity.environment }),
+      config: {
+        ...(config.binaryPath === undefined ? {} : { binaryPath: config.binaryPath }),
+        useLocalCliProfile: true,
+      },
+    };
   }
 
   return merged as ProviderInstanceConfigMap;

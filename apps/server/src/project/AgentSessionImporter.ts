@@ -16,11 +16,13 @@ import {
   TurnItemId,
   type AgentSessionImportInput,
   type AgentSessionImportResult,
+  type AgentSessionListInput,
   type OrchestrationV2AppThread,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2TurnItem,
+  type ModelSelection,
 } from "@t3tools/contracts";
 import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
@@ -237,19 +239,67 @@ const make = Effect.gen(function* () {
   const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
   const settingsService = yield* ServerSettings.ServerSettingsService;
   const ceiling = settingsService.managedPolicy?.limits?.maxRuntimeMode;
-  const importRecentAgentThreads = Effect.fn("importRecentAgentThreadsV2")(function* (
-    input: AgentSessionImportInput,
-  ) {
-    const project = yield* projects.getById(input.projectId).pipe(
+  const getProject = (projectId: ProjectId) =>
+    projects.getById(projectId).pipe(
       Effect.mapError((cause) => new AgentSessionScanError({ operation: "read-projects", cause })),
       Effect.flatMap(
         Option.match({
-          onNone: () =>
-            Effect.fail(new AgentSessionImportProjectNotFoundError({ projectId: input.projectId })),
+          onNone: () => Effect.fail(new AgentSessionImportProjectNotFoundError({ projectId })),
           onSome: Effect.succeed,
         }),
       ),
     );
+  const listSessions = Effect.fn("listRecentAgentSessions")(function* (
+    input: AgentSessionListInput,
+  ) {
+    const project = yield* getProject(input.projectId);
+    const outcomes = yield* scanner.recentThreads(project.workspaceRoot, [], input.instanceId).pipe(
+      Stream.filter(
+        (
+          outcome,
+        ): outcome is Extract<
+          AgentSessionScanner.AgentSessionRecentThread,
+          { _tag: "Importable" }
+        > =>
+          outcome._tag === "Importable" &&
+          outcome.source.providerInstanceId === input.instanceId &&
+          (outcome.thread.source !== "claudeAgent" ||
+            CLAUDE_SESSION_ID_PATTERN.test(outcome.thread.providerSessionId)),
+      ),
+      Stream.map(({ source, thread }) => ({
+        sessionId: source.providerSessionId,
+        title: thread.title,
+        updatedAt: thread.updatedAt,
+      })),
+      Stream.take(200),
+      Stream.runCollect,
+    );
+    const sessions = yield* Effect.forEach(
+      outcomes,
+      (session) => {
+        const threadId = ThreadId.make(`import:${input.instanceId}:${session.sessionId}`);
+        return orchestrator.getThreadRecords(threadId, []).pipe(
+          Effect.map(({ thread }) => (thread.projectId === input.projectId ? threadId : null)),
+          Effect.catch((cause) =>
+            isProjectionStoreThreadNotFoundError(cause.cause)
+              ? Effect.succeed(null)
+              : Effect.fail(new AgentSessionScanError({ operation: "read-projects", cause })),
+          ),
+          Effect.map((importedThreadId) => ({
+            ...session,
+            importedThreadId,
+          })),
+        );
+      },
+      { concurrency: 16 },
+    );
+    return { sessions };
+  });
+
+  const importRecentAgentThreads = Effect.fn("importRecentAgentThreadsV2")(function* (
+    input: AgentSessionImportInput,
+  ) {
+    const project = yield* getProject(input.projectId);
     if (
       input.expectedWorkspaceRoot !== undefined &&
       normalizeProjectPathForComparison(project.workspaceRoot) !==
@@ -294,7 +344,25 @@ const make = Effect.gen(function* () {
         ),
       );
     })).flat();
-    const outcomes = scanner.recentThreads(project.workspaceRoot, completedSources);
+    const selection = input.selection;
+    const recentThreads = scanner.recentThreads(
+      project.workspaceRoot,
+      completedSources,
+      selection?.instanceId,
+      selection?.sessionId,
+    );
+    const outcomes =
+      selection === undefined
+        ? recentThreads
+        : recentThreads.pipe(
+            Stream.filter(
+              (outcome) =>
+                outcome._tag !== "Skipped" &&
+                outcome.source.providerInstanceId === selection.instanceId &&
+                outcome.source.providerSessionId === selection.sessionId,
+            ),
+            Stream.take(1),
+          );
     const importedThreadIds = new Set<ThreadId>();
     let importedCount = 0;
     let skippedCount = 0;
@@ -302,7 +370,7 @@ const make = Effect.gen(function* () {
     yield* Stream.runForEach(outcomes, (outcome) =>
       Effect.gen(function* () {
         if (outcome._tag === "Skipped") {
-          skippedCount += 1;
+          if (input.selection === undefined) skippedCount += 1;
           return;
         }
         const source = outcome.source;
@@ -535,7 +603,12 @@ const make = Effect.gen(function* () {
       }),
     );
 
-    return { importedCount, skippedCount } satisfies AgentSessionImportResult;
+    const selectedThreadId = input.selection === undefined ? undefined : [...importedThreadIds][0];
+    return {
+      importedCount,
+      skippedCount,
+      ...(selectedThreadId === undefined ? {} : { threadId: selectedThreadId }),
+    } satisfies AgentSessionImportResult;
   });
 
   /**
@@ -609,6 +682,7 @@ const make = Effect.gen(function* () {
           cwd: thread.worktreePath ?? input.workspaceRoot,
         },
         initialNativeThreadId: nativeThreadId,
+        replayNativeHistory: true,
         ...(providerThread.nativeMetadata?.itemIdentityVersion === undefined
           ? {}
           : {
@@ -636,7 +710,35 @@ const make = Effect.gen(function* () {
     return yield* commit(messages);
   });
 
-  return { importRecentAgentThreads, importNativeHistory };
+  const verifyNativeSession = Effect.fn("verifyNativeSession")(function* (input: {
+    readonly threadId: ThreadId;
+    readonly workspaceRoot: string;
+    readonly modelSelection: ModelSelection;
+    readonly nativeThreadId: string;
+  }) {
+    const providerSessionId = yield* idAllocator.allocate.providerSession({
+      providerInstanceId: input.modelSelection.instanceId,
+      threadId: input.threadId,
+    });
+    const adapter = yield* registry.get(input.modelSelection.instanceId);
+    yield* adapter
+      .openSession({
+        threadId: input.threadId,
+        providerSessionId,
+        modelSelection: input.modelSelection,
+        runtimePolicy: {
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+          cwd: input.workspaceRoot,
+        },
+        initialNativeThreadId: input.nativeThreadId,
+        replayNativeHistory: true,
+        initialProviderItemIdentityVersion: 2,
+      })
+      .pipe(Effect.scoped, Effect.timeout(NATIVE_HISTORY_READ_TIMEOUT));
+  });
+
+  return { importRecentAgentThreads, importNativeHistory, listSessions, verifyNativeSession };
 });
 
 type AgentSessionImporterShape = Effect.Success<typeof make>;

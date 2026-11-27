@@ -1,12 +1,24 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { ContextMenuSource } from "@t3tools/contracts";
+import { useAtomValue } from "@effect/atom-react";
+import {
+  scopeProjectRef,
+  scopedThreadKey,
+  scopeThreadRef,
+} from "@t3tools/client-runtime/environment";
+import {
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
+  type ContextMenuSource,
+} from "@t3tools/contracts";
 import { ChevronDownIcon, SquarePenIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { memo } from "react";
 
 import { cn } from "~/lib/utils";
 import { contextMenuSourceOf } from "../../contextMenuSource";
+import { localEnvironmentIdAtom } from "../../state/primaryEnvironment";
+import { useEnvironmentScope } from "../../state/session";
+import { NativeSessionImportButton } from "../NativeSessionImportButton";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import { useUiStateStore } from "../../uiStateStore";
 import { resolveSidebarFolderDot, resolveThreadLastVisitedAt } from "../Sidebar.logic";
@@ -54,6 +66,12 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
   const m = useMessages();
   const { group, collapsed, hiddenThreads } = props;
   const rowId = sidebarFolderRowId(group.projectKey);
+  const localEnvironmentId = useAtomValue(localEnvironmentIdAtom);
+  const importProject =
+    group.memberProjectRefs.find((project) => project.environmentId === localEnvironmentId) ??
+    scopeProjectRef(group.environmentId, group.id);
+  const canRead = useEnvironmentScope(importProject.environmentId, AuthOrchestrationReadScope);
+  const canImport = useEnvironmentScope(importProject.environmentId, AuthOrchestrationOperateScope);
   const localLastVisitedAtById = useUiStateStore((state) => state.threadLastVisitedAtById);
   const dot = collapsed
     ? resolveSidebarFolderDot(
@@ -102,6 +120,9 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
         <span
           className={cn(
             "flex min-w-0 shrink-0 justify-end group-hover/project-folder:min-w-4 group-has-[[data-sidebar-action-for]:focus]/project-folder:min-w-4 pointer-coarse:min-w-4",
+            canRead &&
+              canImport &&
+              "group-hover/project-folder:min-w-10 group-has-[[data-sidebar-action-for]:focus]/project-folder:min-w-10 pointer-coarse:min-w-10",
             !hasCount &&
               "-ml-2.5 group-hover/project-folder:ml-0 group-has-[[data-sidebar-action-for]:focus]/project-folder:ml-0 pointer-coarse:ml-0",
           )}
@@ -122,6 +143,13 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
       </button>
       {/* Sits over the count, which hides on hover or focus, and left of the chevron. */}
       <span className="absolute inset-y-0 right-6 flex items-center opacity-0 focus-within:opacity-100 group-hover/project-folder:opacity-100 pointer-coarse:opacity-100">
+        {canRead && canImport ? (
+          <NativeSessionImportButton
+            project={importProject}
+            projectName={group.displayName}
+            sidebarRowId={rowId}
+          />
+        ) : null}
         <SharedTooltipTrigger
           render={
             <Button

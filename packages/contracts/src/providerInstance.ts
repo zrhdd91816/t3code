@@ -22,6 +22,8 @@ export const isProviderDriverKind = Schema.is(ProviderDriverKind);
 export const ProviderInstanceId = slugSchema.pipe(Schema.brand("ProviderInstanceId"));
 export type ProviderInstanceId = typeof ProviderInstanceId.Type;
 
+export const ANTIGRAVITY_LOCAL_HISTORY_INSTANCE_ID = ProviderInstanceId.make("antigravityHistory");
+
 export const ProviderInstanceEnvironmentVariableName = TrimmedNonEmptyString.check(
   Schema.isMaxLength(ENVIRONMENT_VARIABLE_NAME_MAX_CHARS),
   Schema.isPattern(ENVIRONMENT_VARIABLE_NAME_PATTERN),

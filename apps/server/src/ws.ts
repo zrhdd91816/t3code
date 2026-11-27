@@ -1666,7 +1666,9 @@ export const layerWsRpc = (
         input: AcpRegistryListSessionsInput,
       ) {
         const project = yield* acpRegistrySessions.project(input.projectId);
-        const { instance, manager } = yield* acpRegistrySessions.sessionManager(input.instanceId);
+        const { instance, listSessions } = yield* acpRegistrySessions.sessionListing(
+          input.instanceId,
+        );
         // Only a probed agent advertises listing, so a read never installs or first-starts one.
         const snapshot = yield* instance.snapshot.getSnapshot;
         if (snapshot.nativeSessions?.canList !== true) {
@@ -1675,7 +1677,7 @@ export const layerWsRpc = (
             message: "The ACP agent does not advertise session listing.",
           });
         }
-        const listed = yield* manager.listSessions({
+        const listed = yield* listSessions({
           cwd: project.workspaceRoot,
           ...(input.cursor === undefined ? {} : { cursor: input.cursor }),
         });
@@ -3224,6 +3226,7 @@ export const layerWsRpc = (
         [WS_METHODS.attachmentsCreateUploadUrl]: (input) => issueAttachmentUploadUrl(input),
         [WS_METHODS.attachmentsDelete]: (input) => deletePendingAttachment(input.attachmentId),
         [WS_METHODS.agentSessionsScan]: () => agentSessionScanner.scan,
+        [WS_METHODS.agentSessionsList]: (input) => agentSessionImporter.listSessions(input),
         [WS_METHODS.agentSessionsImport]: (input) =>
           agentSessionImporter.importRecentAgentThreads(input),
         [WS_METHODS.assetsCreateUrl]:

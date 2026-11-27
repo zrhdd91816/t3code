@@ -5,7 +5,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { contextMenuSourceOf } from "~/contextMenuSource";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
   isAtomCommandInterrupted,
@@ -33,6 +33,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { ProjectFavicon } from "../ProjectFavicon";
+import { NativeSessionImportButton } from "../NativeSessionImportButton";
 import {
   WorkspaceBreadcrumb,
   WorkspaceBreadcrumbItem,
@@ -381,7 +382,7 @@ export const ChatHeader = memo(function ChatHeader({
               render={
                 <h2
                   aria-label={activeThreadTitle}
-                  className="min-w-0 flex-1"
+                  className="min-w-0"
                   dir={textDirection(activeThreadTitle)}
                 />
               }
@@ -390,6 +391,13 @@ export const ChatHeader = memo(function ChatHeader({
               <WorkspaceBreadcrumbText>{activeThreadTitle}</WorkspaceBreadcrumbText>
             </SharedTooltipTrigger>
           )}
+          {!isServerThread && activeProject && !activeProject.isScratch ? (
+            <NativeSessionImportButton
+              project={scopeProjectRef(activeProject.environmentId, activeProject.id)}
+              projectName={activeProject.title}
+              className="ml-1 shrink-0 [-webkit-app-region:no-drag]"
+            />
+          ) : null}
           {renamingTitle === null && activeThreadLinkOrigin ? (
             <SharedTooltipTrigger
               render={<Badge variant="info" size="sm" />}

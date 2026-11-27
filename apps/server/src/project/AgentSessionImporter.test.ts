@@ -279,10 +279,39 @@ const makeImporter = Effect.fn(function* (
   const importer = Context.get(context, AgentSessionImporter.AgentSessionImporter);
   return {
     run: importer.importRecentAgentThreads({ projectId }),
+    importRecentAgentThreads: importer.importRecentAgentThreads,
+    listSessions: importer.listSessions,
     importNativeHistory: importer.importNativeHistory,
     published,
   };
 });
+
+it.effect("lists history for the selected CLI and imports only the chosen conversation", () =>
+  Effect.gen(function* () {
+    const selected = candidate(CODEX_MODEL_SELECTION, "selected");
+    const other = candidate(CODEX_MODEL_SELECTION, "other");
+    const pi = candidate(PI_MODEL_SELECTION, "pi", "pi");
+    const importer = yield* makeImporter([selected, other, pi]);
+    const instanceId = selected.source.providerInstanceId;
+    const list = importer.listSessions({ projectId, instanceId });
+
+    expect((yield* list).sessions.map((session) => session.sessionId)).toEqual([
+      "selected",
+      "other",
+    ]);
+    const threadId = importId(selected);
+    expect(
+      yield* importer.importRecentAgentThreads({
+        projectId,
+        selection: { instanceId, sessionId: "selected" },
+      }),
+    ).toEqual({ importedCount: 1, skippedCount: 0, threadId });
+    expect((yield* list).sessions.map((session) => session.importedThreadId)).toEqual([
+      threadId,
+      null,
+    ]);
+  }).pipe(Effect.scoped, Effect.provide(persistence)),
+);
 
 it.effect(
   "ignores owned sessions, including archived and deleted threads, but imports other instances and unowned sessions",

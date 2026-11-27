@@ -3032,15 +3032,19 @@ const makeAcpRegistryClient = Effect.fn("test.makeAcpRegistryClient")(function* 
     }),
     Layer.mock(AcpRegistrySessions.AcpRegistrySessions)({
       project: () => Effect.succeed({ workspaceRoot: "/workspace/acp" } as never),
-      sessionManager: () =>
+      sessionListing: () =>
         Effect.succeed({
           instance,
-          manager: {
-            listSessions: () =>
-              Effect.sync(() => calls.push("listSessions")).pipe(
-                Effect.as({ sessions: [], nextCursor: null }),
-              ),
-          } as unknown as NonNullable<ProviderInstance["acpSessionManagement"]>,
+          listSessions: () =>
+            Effect.sync(() => calls.push("listSessions")).pipe(
+              Effect.as({
+                sessions: [],
+                nextCursor: null,
+                canLoad: false,
+                canResume: false,
+                canDelete: false,
+              }),
+            ),
         }),
     }),
   );

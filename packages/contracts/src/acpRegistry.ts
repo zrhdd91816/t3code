@@ -175,6 +175,7 @@ export const AcpRegistryImportSessionInput = Schema.Struct({
   instanceId: ProviderInstanceId,
   projectId: ProjectId,
   sessionId: AcpRegistrySessionId,
+  verifySessionId: Schema.optionalKey(Schema.Literal(true)),
   title: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString.check(Schema.isMaxLength(1_024)))),
   updatedAt: Schema.optionalKey(
     Schema.NullOr(TrimmedNonEmptyString.check(Schema.isMaxLength(128))),

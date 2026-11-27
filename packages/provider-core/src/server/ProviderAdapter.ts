@@ -573,6 +573,7 @@ export interface ProviderAdapterV2OpenSessionInput {
   readonly promptSuggestions?: Effect.Effect<boolean>;
   readonly resumeFromSession?: OrchestrationV2ProviderSession;
   readonly initialNativeThreadId?: string;
+  readonly replayNativeHistory?: true;
   readonly initialProviderItemIdentityVersion?: 2;
 }
 

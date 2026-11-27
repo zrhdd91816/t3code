@@ -141,16 +141,28 @@ const runScan = (input: ScannerTestInput) =>
     return yield* scanner.scan;
   }).pipe(Effect.provide(layerScannerTest(input)));
 
-const runRecentThreadOutcomes = (input: ScannerTestInput & { readonly workspaceRoot: string }) =>
+type RecentThreadTestInput = ScannerTestInput & {
+  readonly workspaceRoot: string;
+  readonly selection?: { readonly instanceId: ProviderInstanceId; readonly sessionId: string };
+};
+
+const runRecentThreadOutcomes = (input: RecentThreadTestInput) =>
   Effect.gen(function* () {
     const scanner = yield* AgentSessionScanner.AgentSessionScanner;
-    return yield* scanner.recentThreads(input.workspaceRoot).pipe(
-      Stream.runCollect,
-      Effect.map((outcomes) => Array.from(outcomes)),
-    );
+    return yield* scanner
+      .recentThreads(
+        input.workspaceRoot,
+        [],
+        input.selection?.instanceId,
+        input.selection?.sessionId,
+      )
+      .pipe(
+        Stream.runCollect,
+        Effect.map((outcomes) => Array.from(outcomes)),
+      );
   }).pipe(Effect.provide(layerScannerTest(input)));
 
-const runRecentThreads = (input: ScannerTestInput & { readonly workspaceRoot: string }) =>
+const runRecentThreads = (input: RecentThreadTestInput) =>
   runRecentThreadOutcomes(input).pipe(
     Effect.map((outcomes) =>
       outcomes.flatMap((outcome) => (outcome._tag === "Importable" ? [outcome.thread] : [])),
@@ -1812,6 +1824,17 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
           ["Legacy prompt", "Legacy answer"],
         ]);
         expect(threads[0]).toMatchObject({ source: "pi", title: "Pi refactor" });
+
+        const olderById = yield* runRecentThreads({
+          claudeHomePath,
+          codexHomePath,
+          workspaceRoot: workspace,
+          selection: {
+            instanceId: ProviderInstanceId.make("claudeAgent"),
+            sessionId: "claude-old",
+          },
+        });
+        expect(olderById.map((thread) => thread.providerSessionId)).toEqual(["claude-old"]);
       }),
     );
 
