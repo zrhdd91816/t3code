@@ -9,6 +9,8 @@ import { environmentShell, environmentSnapshotAtom, expectsPrimaryEnvironment } 
 import { parseScopedProjectKey } from "@t3tools/client-runtime/environment";
 import { AVAILABLE_CONNECTION_STATE } from "@t3tools/client-runtime/connection";
 import { AsyncResult, Atom } from "effect/reactivity";
+import { localEnvironmentIdAtom } from "./primaryEnvironment";
+import { projectDisplayFilter } from "./projectVisibility";
 import { serverEnvironment } from "./server";
 
 export const environmentProjects = createEnvironmentProjectAtoms({
@@ -16,6 +18,27 @@ export const environmentProjects = createEnvironmentProjectAtoms({
   snapshotAtom: environmentSnapshotAtom,
   serverConfigValueAtom: serverEnvironment.configValueAtom,
 });
+
+export const matchingProjectEnvironmentId =
+  import.meta.env.VITE_T3_MATCH_LOCAL_PROJECTS_ENVIRONMENT_ID?.trim();
+
+export const projectDisplayFilterAtom = Atom.make((get) =>
+  projectDisplayFilter(
+    get(environmentProjects.projectsAtom),
+    get(localEnvironmentIdAtom),
+    matchingProjectEnvironmentId,
+  ),
+).pipe(Atom.withLabel("web-project-display-filter"));
+
+export const displayedProjectsAtom = matchingProjectEnvironmentId
+  ? Atom.make((get) => {
+      const filter = get(projectDisplayFilterAtom);
+      return get(environmentProjects.projectsAtom).filter((project) =>
+        filter.allowsProject(project.environmentId, project.title),
+      );
+    }).pipe(Atom.withLabel("web-displayed-projects"))
+  : environmentProjects.projectsAtom;
+
 export const projectEnvironment = createProjectEnvironmentAtoms(connectionAtomRuntime, {
   projectAtom: environmentProjects.projectAtom,
 });

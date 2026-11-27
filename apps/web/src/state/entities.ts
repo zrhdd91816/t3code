@@ -32,7 +32,12 @@ import type {
 import type { ThreadCheckpointSummary } from "@t3tools/client-runtime/state/thread-checkpoints";
 import { Atom } from "effect/reactivity";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { environmentProjects } from "./projects";
+import {
+  displayedProjectsAtom,
+  environmentProjects,
+  matchingProjectEnvironmentId,
+  projectDisplayFilterAtom,
+} from "./projects";
 import { environmentPresentations } from "./presentation";
 import { environmentServerConfigsAtom } from "./server";
 import {
@@ -86,6 +91,22 @@ const EMPTY_THREAD_HISTORY_ATOM = Atom.make<ThreadHistoryMeta>(EMPTY_THREAD_HIST
   Atom.withLabel("web-thread-history:empty"),
 );
 
+function displayedThreadShells(source: Atom.Atom<ReadonlyArray<EnvironmentThreadShell>>) {
+  if (!matchingProjectEnvironmentId) return source;
+  return Atom.make((get) => {
+    const filter = get(projectDisplayFilterAtom);
+    return get(source).filter((thread) =>
+      filter.allowsThreadProject(thread.environmentId, thread.projectId),
+    );
+  });
+}
+
+const displayedThreadShellsAtom = displayedThreadShells(environmentThreadShells.threadShellsAtom);
+const visibleThreadShellsAtom = displayedThreadShells(
+  environmentThreadShells.visibleThreadShellsAtom,
+);
+const quietThreadShellsAtom = displayedThreadShells(environmentThreadShells.quietThreadShellsAtom);
+
 export function useThreadRefs(enabled = true): ReadonlyArray<ScopedThreadRef> {
   return useAtomValue(enabled ? environmentThreadShells.threadRefsAtom : EMPTY_THREAD_REFS_ATOM);
 }
@@ -101,7 +122,7 @@ export function useEnvironmentThreadRefs(
 }
 
 export function useProjects(): ReadonlyArray<EnvironmentProject> {
-  return useAtomValue(environmentProjects.projectsAtom);
+  return useAtomValue(displayedProjectsAtom);
 }
 
 /** Providers are left out; read them with `useEnvironmentProviders()`. */
@@ -110,9 +131,7 @@ export function useServerConfigs() {
 }
 
 export function useThreadShells(enabled = true): ReadonlyArray<EnvironmentThreadShell> {
-  return useAtomValue(
-    enabled ? environmentThreadShells.threadShellsAtom : EMPTY_THREAD_SHELLS_ATOM,
-  );
+  return useAtomValue(enabled ? displayedThreadShellsAtom : EMPTY_THREAD_SHELLS_ATOM);
 }
 
 /** Whether any connected environment is hiding tagged threads right now. */
@@ -125,11 +144,8 @@ export function useHiddenThreadKeys(): ReadonlySet<string> {
   return useAtomValue(environmentThreadShells.hiddenThreadKeysAtom);
 }
 
-/** Thread shells minus those the tag filter hides, for lists that show threads to the user. */
 export function useVisibleThreadShells(enabled = true): ReadonlyArray<EnvironmentThreadShell> {
-  return useAtomValue(
-    enabled ? environmentThreadShells.visibleThreadShellsAtom : EMPTY_THREAD_SHELLS_ATOM,
-  );
+  return useAtomValue(enabled ? visibleThreadShellsAtom : EMPTY_THREAD_SHELLS_ATOM);
 }
 
 export function useAllEnvironmentShellsBootstrapped(): boolean {
@@ -170,7 +186,7 @@ export function useQuietThreadShell(ref: ScopedThreadRef | null): EnvironmentThr
 
 /** Every thread shell, held through streaming ticks; see quietThreadShellAtom. */
 export function useQuietThreadShells(): ReadonlyArray<EnvironmentThreadShell> {
-  return useAtomValue(environmentThreadShells.quietThreadShellsAtom);
+  return useAtomValue(quietThreadShellsAtom);
 }
 
 export function useChildThreadInputs(ref: ScopedThreadRef | null) {
@@ -302,13 +318,13 @@ export function subscribeProject(
 }
 
 export function readProjects(): ReadonlyArray<EnvironmentProject> {
-  return appAtomRegistry.get(environmentProjects.projectsAtom);
+  return appAtomRegistry.get(displayedProjectsAtom);
 }
 
 export function subscribeProjects(
   listener: (projects: ReadonlyArray<EnvironmentProject>) => void,
 ): () => void {
-  return appAtomRegistry.subscribe(environmentProjects.projectsAtom, listener);
+  return appAtomRegistry.subscribe(displayedProjectsAtom, listener);
 }
 
 export function waitForProject(
