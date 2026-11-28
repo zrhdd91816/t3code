@@ -1,5 +1,6 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
+import { antigravityDesktopSessionId } from "@t3tools/contracts";
 import { CircleAlertIcon, GitBranchIcon } from "lucide-react";
 import { useGT } from "gt-react";
 
@@ -8,6 +9,7 @@ import type { useProject } from "~/state/entities";
 import { useEnvironmentProviders } from "~/state/environments";
 import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
 import { ProviderInstanceIcon } from "./chat/ProviderInstanceIcon";
+import { AntigravityDesktopIcon } from "./Icons";
 import { ProjectFavicon } from "./ProjectFavicon";
 import { ThreadHoverCard } from "./ThreadHoverCard";
 import { ThreadPullRequestsMiniList } from "./ThreadStatusIndicators";
@@ -23,6 +25,7 @@ export function ThreadChipHoverCard(props: {
 }) {
   const gt = useGT();
   const { shell } = props;
+  const isAntigravityDesktop = shell !== null && antigravityDesktopSessionId(shell.id) !== null;
   const providers = useEnvironmentProviders();
   const supportsMultiplePullRequests = useSupportsMultiplePullRequests(
     shell?.environmentId ?? null,
@@ -66,12 +69,16 @@ export function ThreadChipHoverCard(props: {
       ) : null}
       {provider && modelLabel ? (
         <div className="flex min-w-0 items-center gap-2">
-          <ProviderInstanceIcon
-            driverKind={provider.driver}
-            displayName={resolveProviderInstanceDisplayName(provider)}
-            acpRegistryIconUrl={provider.iconUrl}
-            iconClassName="size-3 shrink-0 opacity-60"
-          />
+          {isAntigravityDesktop ? (
+            <AntigravityDesktopIcon aria-hidden className="size-3 shrink-0" />
+          ) : (
+            <ProviderInstanceIcon
+              driverKind={provider.driver}
+              displayName={resolveProviderInstanceDisplayName(provider)}
+              acpRegistryIconUrl={provider.iconUrl}
+              iconClassName="size-3 shrink-0 opacity-60"
+            />
+          )}
           <div className="min-w-0 truncate text-foreground/75">{modelLabel}</div>
         </div>
       ) : null}

@@ -1,6 +1,11 @@
-import type { ProviderDriverKind } from "@t3tools/contracts";
+import {
+  antigravityDesktopSessionId,
+  type ProviderDriverKind,
+  type ThreadId,
+} from "@t3tools/contracts";
 import { T } from "gt-react";
 import { FolderGit2Icon, FolderIcon, GitBranchIcon } from "lucide-react";
+import { AntigravityDesktopIcon } from "./Icons";
 import { ProjectFavicon, type ProjectFaviconProject } from "./ProjectFavicon";
 import { ProviderInstanceIcon } from "./chat/ProviderInstanceIcon";
 import { cn } from "~/lib/utils";
@@ -31,6 +36,7 @@ function WorkspaceIcon(props: { variant: ThreadCommandSubtitleVariant; isWorktre
 }
 
 export function ThreadCommandSubtitle(props: {
+  threadId: ThreadId;
   project: ProjectFaviconProject | null;
   projectTitle: string | null;
   environmentLabel?: string | null;
@@ -46,6 +52,7 @@ export function ThreadCommandSubtitle(props: {
 }) {
   const variant = props.variant ?? THREAD_COMMAND_SUBTITLE_VARIANT;
   const isWorktree = props.worktreePath != null && props.worktreePath.trim().length > 0;
+  const isAntigravityDesktop = antigravityDesktopSessionId(props.threadId) !== null;
   const showHarness =
     variant !== "favicon-workspace" && props.driverKind != null && props.providerDisplayName;
 
@@ -91,13 +98,17 @@ export function ThreadCommandSubtitle(props: {
       {showHarness && props.driverKind ? (
         <>
           {projectLabel || branchLabel ? <CommandPaletteMetaDot /> : null}
-          <ProviderInstanceIcon
-            driverKind={props.driverKind}
-            displayName={props.providerDisplayName ?? props.driverKind}
-            acpRegistryAgentId={props.acpRegistryAgentId}
-            acpRegistryIconUrl={props.acpRegistryIconUrl}
-            iconClassName="size-3 shrink-0 opacity-70"
-          />
+          {isAntigravityDesktop ? (
+            <AntigravityDesktopIcon aria-hidden className="size-3 shrink-0" />
+          ) : (
+            <ProviderInstanceIcon
+              driverKind={props.driverKind}
+              displayName={props.providerDisplayName ?? props.driverKind}
+              acpRegistryAgentId={props.acpRegistryAgentId}
+              acpRegistryIconUrl={props.acpRegistryIconUrl}
+              iconClassName="size-3 shrink-0 opacity-70"
+            />
+          )}
         </>
       ) : null}
 

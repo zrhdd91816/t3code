@@ -1,5 +1,6 @@
 import { pipe } from "effect/Function";
 import {
+  ANTIGRAVITY_LOCAL_HISTORY_INSTANCE_ID,
   DEFAULT_MODEL_BY_PROVIDER,
   defaultInstanceIdForDriver,
   resolveProjectProviderInstanceEnabled,
@@ -15,10 +16,10 @@ import {
 import {
   normalizeProviderAccentColor,
   resolveProviderInstanceDisplayName,
-  shouldShowInstanceBadge,
+  shouldShowInstanceBadge as shouldShowProviderInstanceBadge,
 } from "@t3tools/client-runtime/state/provider-instance-display";
 
-export { normalizeProviderAccentColor, shouldShowInstanceBadge };
+export { normalizeProviderAccentColor };
 
 /** Placeholder for untargetable drafts. Never persist or dispatch it; disable send until replaced. */
 export const NO_PROVIDER_MODEL_SELECTION: ModelSelection = {
@@ -41,6 +42,22 @@ export interface ProviderInstanceEntry {
   readonly isAvailable: boolean;
   readonly snapshot: ServerProvider;
   readonly models: ReadonlyArray<ServerProviderModel>;
+}
+
+type BadgeEntry = Pick<
+  ProviderInstanceEntry,
+  "instanceId" | "driverKind" | "accentColor" | "acpRegistryAgentId" | "enabled"
+>;
+
+export function shouldShowInstanceBadge(entry: BadgeEntry, entries: Iterable<BadgeEntry>): boolean {
+  // 历史导入实例隐藏在常规模型列表外，不能触发普通 Antigravity 的实例角标。
+  const badgeEntries =
+    entry.driverKind === "antigravity" && entry.instanceId !== ANTIGRAVITY_LOCAL_HISTORY_INSTANCE_ID
+      ? Array.from(entries).filter(
+          (candidate) => candidate.instanceId !== ANTIGRAVITY_LOCAL_HISTORY_INSTANCE_ID,
+        )
+      : entries;
+  return shouldShowProviderInstanceBadge(entry, badgeEntries);
 }
 
 /** Status dots share one corner per user, so a badge on one row can't move only that row's dot. */

@@ -42,6 +42,16 @@ import {
   ChatGptHandoffState,
 } from "./providerSetup.ts";
 import * as Schema from "effect/Schema";
+import { ThreadId } from "./baseSchemas.ts";
+import {
+  AntigravityDesktopError,
+  AntigravityDesktopImportInput,
+  AntigravityDesktopListInput,
+  AntigravityDesktopListResult,
+  AntigravityDesktopMessages,
+  AntigravityDesktopSendInput,
+  AntigravityDesktopThreadInput,
+} from "./antigravityDesktop.ts";
 import * as Rpc from "effect/rpc/Rpc";
 import * as RpcGroup from "effect/rpc/RpcGroup";
 import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
@@ -625,6 +635,10 @@ export const WS_METHODS = {
   serverPrepareAcpRegistryAgent: "server.prepareAcpRegistryAgent",
   serverUninstallAcpRegistryManagedBinary: "server.uninstallAcpRegistryManagedBinary",
   serverAcceptAcpRegistryUrlAuth: "server.acceptAcpRegistryUrlAuth",
+  antigravityDesktopList: "antigravityDesktop.list",
+  antigravityDesktopImport: "antigravityDesktop.import",
+  antigravityDesktopRead: "antigravityDesktop.read",
+  antigravityDesktopSend: "antigravityDesktop.send",
   serverListAcpRegistrySessions: "server.listAcpRegistrySessions",
   serverImportAcpRegistrySession: "server.importAcpRegistrySession",
   serverDeleteAcpRegistrySession: "server.deleteAcpRegistrySession",
@@ -1090,6 +1104,27 @@ const WsServerAcceptAcpRegistryUrlAuthRpc = Rpc.make(WS_METHODS.serverAcceptAcpR
   payload: AcpRegistryAcceptUrlAuthInput,
   success: AcpRegistryAcceptUrlAuthResult,
   error: EnvironmentAuthorizationError,
+});
+
+const WsAntigravityDesktopListRpc = Rpc.make(WS_METHODS.antigravityDesktopList, {
+  payload: AntigravityDesktopListInput,
+  success: AntigravityDesktopListResult,
+  error: Schema.Union([AntigravityDesktopError, EnvironmentAuthorizationError]),
+});
+const WsAntigravityDesktopImportRpc = Rpc.make(WS_METHODS.antigravityDesktopImport, {
+  payload: AntigravityDesktopImportInput,
+  success: Schema.Struct({ threadId: ThreadId }),
+  error: Schema.Union([AntigravityDesktopError, EnvironmentAuthorizationError]),
+});
+const WsAntigravityDesktopReadRpc = Rpc.make(WS_METHODS.antigravityDesktopRead, {
+  payload: AntigravityDesktopThreadInput,
+  success: AntigravityDesktopMessages,
+  error: Schema.Union([AntigravityDesktopError, EnvironmentAuthorizationError]),
+});
+const WsAntigravityDesktopSendRpc = Rpc.make(WS_METHODS.antigravityDesktopSend, {
+  payload: AntigravityDesktopSendInput,
+  success: Schema.Void,
+  error: Schema.Union([AntigravityDesktopError, EnvironmentAuthorizationError]),
 });
 
 const WsServerListAcpRegistrySessionsRpc = Rpc.make(WS_METHODS.serverListAcpRegistrySessions, {
@@ -2572,6 +2607,10 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerPrepareAcpRegistryAgentRpc,
   WsServerUninstallAcpRegistryManagedBinaryRpc,
   WsServerAcceptAcpRegistryUrlAuthRpc,
+  WsAntigravityDesktopListRpc,
+  WsAntigravityDesktopImportRpc,
+  WsAntigravityDesktopReadRpc,
+  WsAntigravityDesktopSendRpc,
   WsServerListAcpRegistrySessionsRpc,
   WsServerImportAcpRegistrySessionRpc,
   WsServerDeleteAcpRegistrySessionRpc,

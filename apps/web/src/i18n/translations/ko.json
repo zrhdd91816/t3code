@@ -12984,5 +12984,16 @@
   "c2dc5920882459da": "No CLI with importable history is available.",
   "3b913e619c80822b": "No conversations found for this project.",
   "6a476d2b3671bd21": "Paste a thread ID",
-  "7b24be8e29a2efc5": "Copy thread ID"
+  "7b24be8e29a2efc5": "Copy thread ID",
+  "ab45545d91bd5cc5": "Antigravity Desktop",
+  "2ed2a77fa1677067": "Enter a valid Antigravity conversation ID.",
+  "278313b77e08a736": "Choose a source",
+  "7d2625a62655395d": "No sources with importable history are available.",
+  "084cdbd230901fd6": "Could not send your message.",
+  "9dbf9100789ee0d9": "Your session cannot read this conversation.",
+  "50947e6fa5637dc2": "Sync conversation",
+  "85022ed0e719c5c6": "응답이 예상보다 오래 걸리고 있습니다. 동기화를 눌러 다시 확인하세요.",
+  "0d09f6e01d1b957b": "응답을 기다리는 중…",
+  "6b26e0d70f47917c": "Message",
+  "bb081b4501ebd5a7": "Send"
 }

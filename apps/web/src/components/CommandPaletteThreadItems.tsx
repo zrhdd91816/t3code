@@ -156,6 +156,7 @@ function useThreadActionItems(input: {
           ) ?? null;
         return (
           <ThreadCommandSubtitle
+            threadId={thread.id}
             project={projectByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null}
             projectTitle={projectTitle ?? null}
             environmentLabel={

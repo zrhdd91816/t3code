@@ -474,6 +474,22 @@ export const AntigravityIcon: Icon = (props) => (
   </svg>
 );
 
+export const AntigravityDesktopIcon: Icon = (props) => (
+  <svg {...props} viewBox="0 0 24 24" fill="none">
+    <rect
+      x="1.75"
+      y="2.5"
+      width="20.5"
+      height="15"
+      rx="2.5"
+      stroke="currentColor"
+      strokeWidth="1.5"
+    />
+    <path d="M12 17.5V21m-4 0h8" stroke="currentColor" strokeLinecap="round" strokeWidth="1.5" />
+    <image href={ANTIGRAVITY_ICON_DATA_URL} x="5.5" y="3.5" width="13" height="13" />
+  </svg>
+);
+
 export const ACPRegistryIcon: Icon = ({ className, ...props }) => (
   <svg
     {...props}

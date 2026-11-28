@@ -1,6 +1,7 @@
 import { remapComposerContextAttachments } from "@t3tools/shared/composerContextReferences";
 import { appendUserInputAttachmentPaths } from "../provider/userInputAttachments.ts";
 import {
+  antigravityDesktopSessionId,
   AuthProvidersManageScope,
   type ChatAttachment,
   type OrchestrationV2Command,
@@ -131,6 +132,19 @@ export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(
   incoming: OrchestrationV2Command,
   sender: { readonly managesProviders: boolean },
 ) {
+  const createdThreadId =
+    incoming.type === "thread.create"
+      ? incoming.threadId
+      : incoming.type === "thread.fork" || incoming.type === "thread.merge_back"
+        ? incoming.targetThreadId
+        : null;
+  if (createdThreadId !== null && antigravityDesktopSessionId(createdThreadId) !== null) {
+    return yield* new Orchestrator.OrchestratorCommandRejectedError({
+      commandId: incoming.commandId,
+      commandType: incoming.type,
+      cause: "Antigravity desktop threads can only be created through the import endpoint.",
+    });
+  }
   const command =
     incoming.type === "message.dispatch"
       ? yield* withGuestAttachments(incoming)

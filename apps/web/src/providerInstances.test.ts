@@ -1,4 +1,5 @@
 import {
+  ANTIGRAVITY_LOCAL_HISTORY_INSTANCE_ID,
   DEFAULT_MODEL_BY_PROVIDER,
   ProjectId,
   ProviderDriverKind,
@@ -338,6 +339,19 @@ describe("brandProviderInstanceEntries", () => {
     const personal = entries.find((entry) => entry.instanceId === "codex");
 
     expect(personal && shouldShowInstanceBadge(personal, entries)).toBe(true);
+  });
+});
+
+describe("shouldShowInstanceBadge", () => {
+  it("counts real Antigravity siblings and ignores the hidden CLI history instance", () => {
+    const driver = ProviderDriverKind.make("antigravity");
+    const [cli, history, secondCli] = deriveProviderInstanceEntries([
+      provider({ provider: driver, instanceId: "antigravity" }),
+      provider({ provider: driver, instanceId: ANTIGRAVITY_LOCAL_HISTORY_INSTANCE_ID }),
+      provider({ provider: driver, instanceId: "workAntigravity" }),
+    ]);
+    expect(shouldShowInstanceBadge(cli!, [cli!, history!])).toBe(false);
+    expect(shouldShowInstanceBadge(cli!, [cli!, history!, secondCli!])).toBe(true);
   });
 });
 

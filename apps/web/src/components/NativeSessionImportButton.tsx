@@ -7,6 +7,8 @@ import {
 import {
   ANTIGRAVITY_LOCAL_HISTORY_INSTANCE_ID,
   AgentSessionSource,
+  AuthAccessWriteScope,
+  ProviderInstanceId,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   type AcpRegistrySession,
@@ -20,11 +22,13 @@ import { createLucideIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { agentSessionImport, agentSessionList } from "~/state/agentSessions";
-import { useEnvironmentProviders } from "~/state/environments";
+import { useEnvironment, useEnvironmentProviders } from "~/state/environments";
+import { antigravityDesktop } from "~/state/antigravityDesktop";
 import { serverEnvironment } from "~/state/server";
 import { useEnvironmentScope } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { buildThreadRouteParams } from "~/threadRoutes";
+import { AntigravityDesktopIcon } from "./Icons";
 import { MessageCopyButton } from "./chat/MessageCopyButton";
 import { Button } from "./ui/button";
 import {
@@ -47,6 +51,15 @@ type Session = Pick<
   AcpRegistrySession,
   "sessionId" | "title" | "updatedAt" | "importedThreadId" | "nativeHistoryPending"
 >;
+
+type ConversationSource =
+  | ServerProvider
+  | {
+      readonly instanceId: ProviderInstanceId;
+      readonly displayName: string;
+      readonly desktop: true;
+    };
+const desktopSourceId = ProviderInstanceId.make("antigravityDesktop");
 
 function isImported(session: Session): session is Session & { importedThreadId: ThreadId } {
   return session.importedThreadId !== null && session.nativeHistoryPending !== true;
@@ -127,7 +140,11 @@ function SessionChooser({ project, onClose }: { project: ScopedProjectRef; onClo
   });
   const navigate = useNavigate();
   const providers = useEnvironmentProviders().get(project.environmentId) ?? [];
-  const choices = providers.filter(
+  const supportsDesktop =
+    useEnvironment(project.environmentId)?.serverConfig?.environment.capabilities
+      .antigravityDesktop === true;
+  const canAccess = useEnvironmentScope(project.environmentId, AuthAccessWriteScope);
+  const choices: ConversationSource[] = providers.filter(
     (provider) =>
       provider.enabled &&
       provider.instanceId !== "devReplay" &&
@@ -135,6 +152,15 @@ function SessionChooser({ project, onClose }: { project: ScopedProjectRef; onClo
         (AgentSessionSource.literals.some((driver) => driver === provider.driver) &&
           provider.installed)),
   );
+  if (supportsDesktop && canAccess) {
+    choices.push({
+      instanceId: desktopSourceId,
+      displayName: gt("Antigravity Desktop"),
+      desktop: true,
+    });
+  }
+  const listDesktop = useAtomCommand(antigravityDesktop.list, { reportFailure: false });
+  const importDesktop = useAtomCommand(antigravityDesktop.import, { reportFailure: false });
   const listAcp = useAtomCommand(serverEnvironment.listAcpRegistrySessions, {
     reportFailure: false,
   });
@@ -143,7 +169,7 @@ function SessionChooser({ project, onClose }: { project: ScopedProjectRef; onClo
   });
   const listSaved = useAtomCommand(agentSessionList, { reportFailure: false });
   const importSaved = useAtomCommand(agentSessionImport, { reportFailure: false });
-  const [selected, setSelected] = useState<ServerProvider | null>(null);
+  const [selected, setSelected] = useState<ConversationSource | null>(null);
   const [sessions, setSessions] = useState<readonly Session[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -163,7 +189,7 @@ function SessionChooser({ project, onClose }: { project: ScopedProjectRef; onClo
     [],
   );
 
-  const load = async (provider: ServerProvider, cursor?: string) => {
+  const load = async (provider: ConversationSource, cursor?: string) => {
     pendingList.current?.abort();
     const request = new AbortController();
     pendingList.current = request;
@@ -177,18 +203,24 @@ function SessionChooser({ project, onClose }: { project: ScopedProjectRef; onClo
       setNextCursor(null);
     }
     const input = { instanceId: provider.instanceId, projectId: project.projectId };
-    const result = usesAcpHistory(provider)
-      ? await listAcp(
-          {
-            environmentId: project.environmentId,
-            input: { ...input, ...(cursor === undefined ? {} : { cursor }) },
-          },
-          { signal: request.signal },
-        )
-      : await listSaved(
-          { environmentId: project.environmentId, input },
-          { signal: request.signal },
-        );
+    const result =
+      "desktop" in provider
+        ? await listDesktop(
+            { environmentId: project.environmentId, input: { projectId: project.projectId } },
+            { signal: request.signal },
+          )
+        : usesAcpHistory(provider)
+          ? await listAcp(
+              {
+                environmentId: project.environmentId,
+                input: { ...input, ...(cursor === undefined ? {} : { cursor }) },
+              },
+              { signal: request.signal },
+            )
+          : await listSaved(
+              { environmentId: project.environmentId, input },
+              { signal: request.signal },
+            );
     if (request.signal.aborted) return;
     setLoading(false);
     if (result._tag !== "Success") {
@@ -224,32 +256,48 @@ function SessionChooser({ project, onClose }: { project: ScopedProjectRef; onClo
       openThread(session.importedThreadId);
       return;
     }
+    if (
+      "desktop" in selected &&
+      !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(sessionId)
+    ) {
+      setError(gt("Enter a valid Antigravity conversation ID."));
+      return;
+    }
     const request = new AbortController();
     pendingImport.current = request;
     setImporting(sessionId);
     setError(null);
     const selection = { instanceId: selected.instanceId, sessionId };
-    const result = usesAcpHistory(selected)
-      ? await importAcp(
-          {
-            environmentId: project.environmentId,
-            input: {
-              ...selection,
-              projectId: project.projectId,
-              ...(session === undefined
-                ? { verifySessionId: true as const }
-                : { title: session.title?.trim() || null, updatedAt: session.updatedAt }),
+    const result =
+      "desktop" in selected
+        ? await importDesktop(
+            {
+              environmentId: project.environmentId,
+              input: { projectId: project.projectId, sessionId },
             },
-          },
-          { signal: request.signal },
-        )
-      : await importSaved(
-          {
-            environmentId: project.environmentId,
-            input: { projectId: project.projectId, selection },
-          },
-          { signal: request.signal },
-        );
+            { signal: request.signal },
+          )
+        : usesAcpHistory(selected)
+          ? await importAcp(
+              {
+                environmentId: project.environmentId,
+                input: {
+                  ...selection,
+                  projectId: project.projectId,
+                  ...(session === undefined
+                    ? { verifySessionId: true as const }
+                    : { title: session.title?.trim() || null, updatedAt: session.updatedAt }),
+                },
+              },
+              { signal: request.signal },
+            )
+          : await importSaved(
+              {
+                environmentId: project.environmentId,
+                input: { projectId: project.projectId, selection },
+              },
+              { signal: request.signal },
+            );
     if (request.signal.aborted) return;
     pendingImport.current = null;
     setImporting(null);
@@ -266,13 +314,13 @@ function SessionChooser({ project, onClose }: { project: ScopedProjectRef; onClo
   return (
     <DialogPanel>
       <div className="space-y-2">
-        <p className="text-sm font-medium">{gt("Choose a CLI")}</p>
+        <p className="text-sm font-medium">{gt("Choose a source")}</p>
         {choices.length === 0 ? (
           <p className="text-sm text-muted-foreground">
-            {gt("No CLI with importable history is available.")}
+            {gt("No sources with importable history are available.")}
           </p>
         ) : (
-          <div className="flex flex-wrap gap-2" role="group" aria-label={gt("Choose a CLI")}>
+          <div className="flex flex-wrap gap-2" role="group" aria-label={gt("Choose a source")}>
             {choices.map((provider) => (
               <Button
                 key={provider.instanceId}
@@ -283,6 +331,7 @@ function SessionChooser({ project, onClose }: { project: ScopedProjectRef; onClo
                 disabled={importing !== null}
                 onClick={() => void load(provider)}
               >
+                {"desktop" in provider ? <AntigravityDesktopIcon aria-hidden /> : null}
                 {provider.instanceId === ANTIGRAVITY_LOCAL_HISTORY_INSTANCE_ID
                   ? "Antigravity"
                   : provider.displayName}

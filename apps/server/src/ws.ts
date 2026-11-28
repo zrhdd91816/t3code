@@ -33,6 +33,7 @@ import {
   authScopeResponse,
   AuthAccessStreamError,
   type AuthAccessStreamEvent,
+  AuthAccessWriteScope,
   AuthOrchestrationOperateScope,
   AuthTerminalOperateScope,
   AuthProvidersManageScope,
@@ -190,6 +191,7 @@ import { userFacingDispatchErrorMessage } from "./orchestration-v2/UserFacingErr
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
 import * as SecretCheck from "./secrets/SecretCheck.ts";
 import * as AcpRegistrySessions from "./provider/AcpRegistrySessions.ts";
+import * as AntigravityDesktopSessions from "./provider/AntigravityDesktopSessions.ts";
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
 import * as AcpRegistrySupport from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
 import * as AcpRegistryRuntimeCoordinator from "@t3tools/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
@@ -1580,6 +1582,7 @@ export const layerWsRpc = (
       const acpRegistryRuntimeCoordinator =
         yield* AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator;
       const acpRegistrySessions = yield* AcpRegistrySessions.AcpRegistrySessions;
+      const antigravityDesktop = yield* AntigravityDesktopSessions.AntigravityDesktopSessions;
       const providerMaintenanceRunner = yield* ProviderMaintenanceRunner.ProviderMaintenanceRunner;
       const providerAuth = yield* ProviderAuthService.ProviderAuthService;
       const providerInstallation = yield* ProviderInstallation.ProviderInstallation;
@@ -2528,6 +2531,14 @@ export const layerWsRpc = (
                 .pipe(Effect.map((accepted) => ({ accepted }))),
             ),
           ),
+        [WS_METHODS.antigravityDesktopList]: ({ projectId }) =>
+          authorizeEffect(AuthAccessWriteScope, antigravityDesktop.list(projectId)),
+        [WS_METHODS.antigravityDesktopImport]: (input) =>
+          authorizeEffect(AuthAccessWriteScope, antigravityDesktop.importSession(input)),
+        [WS_METHODS.antigravityDesktopRead]: ({ threadId }) =>
+          authorizeEffect(AuthAccessWriteScope, antigravityDesktop.read(threadId)),
+        [WS_METHODS.antigravityDesktopSend]: (input) =>
+          authorizeEffect(AuthAccessWriteScope, antigravityDesktop.send(input)),
         [WS_METHODS.serverListAcpRegistrySessions]: (input) =>
           Effect.annotateCurrentSpan({
             "provider.instance_id": input.instanceId,
@@ -3907,6 +3918,7 @@ export const layer = Layer.unwrap(
               // Handler-context reporters see only request defects, not server-wide defects.
               Layer.provide(DefectReporter.layer),
               Layer.provide(AcpRegistrySessions.layer),
+              Layer.provide(AntigravityDesktopSessions.layer),
               Layer.provide(Layer.succeed(SqlClient.SqlClient, sql)),
               // Installs outlive the connection that started them and lock across clients.
               Layer.provide(
