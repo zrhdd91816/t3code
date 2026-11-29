@@ -725,16 +725,19 @@ export function ComposerAttachInput({
   ref,
   addComposerAttachments,
   focusComposer,
+  accept,
 }: {
   readonly ref: Ref<HTMLInputElement>;
   readonly addComposerAttachments: (files: File[]) => Promise<boolean>;
   readonly focusComposer: () => void;
+  readonly accept?: string | undefined;
 }) {
   return (
     <input
       ref={ref}
       type="file"
       multiple
+      accept={accept}
       className="hidden"
       onChange={(event) => {
         const files = Array.from(event.currentTarget.files ?? []);
@@ -750,7 +753,13 @@ export function ComposerAttachInput({
   );
 }
 
-export function ComposerAttachButton({ onOpenPicker }: { readonly onOpenPicker: () => void }) {
+export function ComposerAttachButton({
+  onOpenPicker,
+  disabled,
+}: {
+  readonly onOpenPicker: () => void;
+  readonly disabled?: boolean;
+}) {
   const gt = useGT();
   return (
     <SharedTooltipTrigger
@@ -759,6 +768,7 @@ export function ComposerAttachButton({ onOpenPicker }: { readonly onOpenPicker: 
           type="button"
           variant="ghost"
           size="icon-sm"
+          disabled={disabled}
           onPointerDown={(event) => event.preventDefault()}
           onClick={onOpenPicker}
           aria-label={gt("Attach files")}

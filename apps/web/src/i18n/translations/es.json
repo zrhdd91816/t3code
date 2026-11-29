@@ -13057,5 +13057,15 @@
   "85022ed0e719c5c6": "La respuesta tarda más de lo esperado. Usa Sincronizar para volver a comprobarlo.",
   "0d09f6e01d1b957b": "Esperando una respuesta…",
   "6b26e0d70f47917c": "Message",
-  "bb081b4501ebd5a7": "Send"
+  "bb081b4501ebd5a7": "Send",
+  "43fdb8d079156ead": "El modelo seleccionado no puede enviar estos archivos adjuntos.",
+  "a5580d0af89edecd": "Adjunta hasta {count} archivos con un total de {size} MB.",
+  "4fa30f441f467581": "Usa los permisos del proyecto o de la aplicación de Antigravity.",
+  "ee382005d0a57b5e": "Solicitar aprobación",
+  "d368ee64731cfe97": "Pide aprobación antes de ejecutar comandos de terminal.",
+  "dcef801ff7dcf9e1": "Entorno aislado",
+  "a2b91489b5b96e50": "Ejecuta comandos en el entorno aislado cuando esté disponible y pide aprobación para ejecutarlos fuera.",
+  "47c125cad0b2e867": "Antigravity aprueba las acciones habituales y consulta antes de las arriesgadas.",
+  "4472071bebce31cf": "Ejecuta comandos sin preguntar si las reglas de Antigravity lo permiten.",
+  "26638611a78ded29": "No se pudieron cambiar los permisos."
 }

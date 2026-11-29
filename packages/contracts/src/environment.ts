@@ -197,6 +197,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
       of the linking environment. Absent on servers from before it. */
   linkClientPairing: Schema.optionalKey(Schema.Boolean),
   antigravityDesktop: Schema.optionalKey(Schema.Boolean),
+  antigravityDesktopToolbar: Schema.optionalKey(Schema.Boolean),
+  antigravityDesktopPermissions: Schema.optionalKey(Schema.Boolean),
   /** The same route also mints a pairing code for a link from another environment. */
   linkPairingForLink: Schema.optionalKey(Schema.Boolean),
   /** Mints pairing codes that approve one agent sign-in at a set level (`AUTO-…`). */

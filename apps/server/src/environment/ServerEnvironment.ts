@@ -301,6 +301,8 @@ export const make = Effect.gen(function* () {
       linkThreadStream: true,
       linkClientPairing: true,
       antigravityDesktop: true,
+      antigravityDesktopToolbar: true,
+      antigravityDesktopPermissions: true,
       linkPairingForLink: true,
       mcpApprovalCodes: true,
       peerLinkPairingCodes: true,

@@ -44,6 +44,9 @@ import {
 import * as Schema from "effect/Schema";
 import { ThreadId } from "./baseSchemas.ts";
 import {
+  AntigravityDesktopComposerOptions,
+  AntigravityDesktopPermissionInput,
+  AntigravityDesktopPermissionMode,
   AntigravityDesktopError,
   AntigravityDesktopImportInput,
   AntigravityDesktopListInput,
@@ -638,6 +641,9 @@ export const WS_METHODS = {
   antigravityDesktopList: "antigravityDesktop.list",
   antigravityDesktopImport: "antigravityDesktop.import",
   antigravityDesktopRead: "antigravityDesktop.read",
+  antigravityDesktopComposerOptions: "antigravityDesktop.composerOptions",
+  antigravityDesktopPermission: "antigravityDesktop.permission",
+  antigravityDesktopSetPermission: "antigravityDesktop.setPermission",
   antigravityDesktopSend: "antigravityDesktop.send",
   serverListAcpRegistrySessions: "server.listAcpRegistrySessions",
   serverImportAcpRegistrySession: "server.importAcpRegistrySession",
@@ -1119,6 +1125,24 @@ const WsAntigravityDesktopImportRpc = Rpc.make(WS_METHODS.antigravityDesktopImpo
 const WsAntigravityDesktopReadRpc = Rpc.make(WS_METHODS.antigravityDesktopRead, {
   payload: AntigravityDesktopThreadInput,
   success: AntigravityDesktopMessages,
+  error: Schema.Union([AntigravityDesktopError, EnvironmentAuthorizationError]),
+});
+const WsAntigravityDesktopComposerOptionsRpc = Rpc.make(
+  WS_METHODS.antigravityDesktopComposerOptions,
+  {
+    payload: AntigravityDesktopThreadInput,
+    success: AntigravityDesktopComposerOptions,
+    error: Schema.Union([AntigravityDesktopError, EnvironmentAuthorizationError]),
+  },
+);
+const WsAntigravityDesktopPermissionRpc = Rpc.make(WS_METHODS.antigravityDesktopPermission, {
+  payload: AntigravityDesktopThreadInput,
+  success: AntigravityDesktopPermissionMode,
+  error: Schema.Union([AntigravityDesktopError, EnvironmentAuthorizationError]),
+});
+const WsAntigravityDesktopSetPermissionRpc = Rpc.make(WS_METHODS.antigravityDesktopSetPermission, {
+  payload: AntigravityDesktopPermissionInput,
+  success: AntigravityDesktopPermissionMode,
   error: Schema.Union([AntigravityDesktopError, EnvironmentAuthorizationError]),
 });
 const WsAntigravityDesktopSendRpc = Rpc.make(WS_METHODS.antigravityDesktopSend, {
@@ -2610,6 +2634,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsAntigravityDesktopListRpc,
   WsAntigravityDesktopImportRpc,
   WsAntigravityDesktopReadRpc,
+  WsAntigravityDesktopComposerOptionsRpc,
+  WsAntigravityDesktopPermissionRpc,
+  WsAntigravityDesktopSetPermissionRpc,
   WsAntigravityDesktopSendRpc,
   WsServerListAcpRegistrySessionsRpc,
   WsServerImportAcpRegistrySessionRpc,

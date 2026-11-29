@@ -3,14 +3,20 @@ import * as NodeHttps from "node:https";
 import * as NodeURL from "node:url";
 import {
   ANTIGRAVITY_DEFAULT_MODEL,
+  ANTIGRAVITY_DESKTOP_MEDIA_MAX_BYTES,
   AntigravityDesktopError,
   CommandId,
   ProviderInstanceId,
   antigravityDesktopSessionId,
   antigravityDesktopThreadId,
+  isAntigravityDesktopMediaType,
+  PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES,
+  type AntigravityDesktopComposerOptions,
   type AntigravityDesktopImportInput,
   type AntigravityDesktopListResult,
   type AntigravityDesktopMessages,
+  type AntigravityDesktopPermissionInput,
+  type AntigravityDesktopPermissionMode,
   type AntigravityDesktopSendInput,
   type ProjectId,
   type ThreadId,
@@ -40,6 +46,7 @@ type NativeMethod =
   | "GetAllCascadeTrajectories"
   | "GetCascadeTrajectory"
   | "GetCascadeModelConfigData"
+  | "UpdateConversationAnnotations"
   | "SendUserCascadeMessage";
 
 const maxResponseBytes = 24 * 1024 * 1024;
@@ -52,6 +59,19 @@ const missing = new AntigravityDesktopError({
 const unlinked = new AntigravityDesktopError({
   message: "This Antigravity desktop conversation has not been imported.",
 });
+const permissionUnavailable = new AntigravityDesktopError({
+  message: "Could not read the permission preset for this Antigravity Desktop conversation.",
+});
+const permissionUnconfirmed = new AntigravityDesktopError({
+  message: "Antigravity Desktop could not confirm the conversation permission change.",
+});
+const nativePermissionPresets = {
+  inherit: "AGENT_PERMISSION_PRESET_UNSPECIFIED",
+  "request-review": "AGENT_PERMISSION_PRESET_REQUEST_REVIEW",
+  default: "AGENT_PERMISSION_PRESET_DEFAULT",
+  auto: "AGENT_PERMISSION_PRESET_AUTO",
+  turbo: "AGENT_PERMISSION_PRESET_TURBO",
+} as const satisfies Record<AntigravityDesktopPermissionMode, string>;
 
 function record(value: unknown): JsonRecord {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -65,6 +85,10 @@ function records(value: unknown): readonly JsonRecord[] {
 
 function string(value: unknown): string {
   return typeof value === "string" ? value : "";
+}
+
+function nativeTimestamp(value: unknown): string | undefined {
+  return Option.getOrUndefined(Option.map(DateTime.make(string(value)), DateTime.formatIso));
 }
 
 function backendFromFile(text: string): Backend | null {
@@ -149,7 +173,9 @@ function callDesktop(backend: Backend, method: NativeMethod, input: JsonRecord) 
         message:
           method === "SendUserCascadeMessage"
             ? "Antigravity Desktop could not confirm the message. Check the conversation before retrying."
-            : "Could not read from the running Antigravity desktop app.",
+            : method === "UpdateConversationAnnotations"
+              ? permissionUnconfirmed.message
+              : "Could not read from the running Antigravity desktop app.",
       }),
   });
 }
@@ -181,6 +207,9 @@ function transcript(data: JsonRecord): AntigravityDesktopMessages {
           string(error.userErrorMessage);
     if (!text.trim()) return [];
     const clientRequestId = role === "user" ? string(user.clientMessageId) : "";
+    const metadata = record(step.metadata);
+    const createdAt = nativeTimestamp(metadata.createdAt);
+    const updatedAt = nativeTimestamp(metadata.completedAt) ?? createdAt;
     return [
       {
         id: String(index),
@@ -188,6 +217,8 @@ function transcript(data: JsonRecord): AntigravityDesktopMessages {
         text,
         streaming: step.status === "CORTEX_STEP_STATUS_GENERATING",
         ...(clientRequestId === "" ? {} : { clientRequestId }),
+        ...(createdAt === undefined ? {} : { createdAt }),
+        ...(updatedAt === undefined ? {} : { updatedAt }),
       },
     ];
   });
@@ -209,6 +240,15 @@ export class AntigravityDesktopSessions extends Context.Service<
     readonly read: (
       threadId: ThreadId,
     ) => Effect.Effect<AntigravityDesktopMessages, AntigravityDesktopError>;
+    readonly composerOptions: (
+      threadId: ThreadId,
+    ) => Effect.Effect<AntigravityDesktopComposerOptions, AntigravityDesktopError>;
+    readonly permission: (
+      threadId: ThreadId,
+    ) => Effect.Effect<AntigravityDesktopPermissionMode, AntigravityDesktopError>;
+    readonly setPermission: (
+      input: AntigravityDesktopPermissionInput,
+    ) => Effect.Effect<AntigravityDesktopPermissionMode, AntigravityDesktopError>;
     readonly send: (
       input: AntigravityDesktopSendInput,
     ) => Effect.Effect<void, AntigravityDesktopError>;
@@ -432,17 +472,25 @@ const make = Effect.gen(function* () {
     return transcript(data);
   });
 
-  const send = Effect.fn("AntigravityDesktop.send")(function* (input: AntigravityDesktopSendInput) {
-    const sessionId = yield* requireSession(input.threadId);
-    const ceiling = settings.managedPolicy?.limits?.maxRuntimeMode;
-    if (ceiling !== undefined && ceiling !== "full-access") {
-      return yield* new AntigravityDesktopError({
-        message: "This environment's runtime policy does not allow sending to the desktop app.",
-      });
-    }
-    const { backend, data } = yield* findNative(sessionId);
+  const loadComposerOptions = Effect.fn("AntigravityDesktop.loadComposerOptions")(function* (
+    backend: Backend,
+    data: JsonRecord,
+  ) {
     const catalog = yield* callDesktop(backend, "GetCascadeModelConfigData", {});
-    const entries = records(catalog?.clientModelConfigs).filter((model) => model.disabled !== true);
+    const models = records(catalog?.clientModelConfigs).flatMap((model) => {
+      const planModel = string(record(model.modelOrAlias).model);
+      if (!planModel || model.disabled === true) return [];
+      const modelName = string(model.modelId);
+      const id = modelName || planModel;
+      const supported = Array.isArray(model.supportedMimeTypes)
+        ? model.supportedMimeTypes.map(string).filter(isAntigravityDesktopMediaType)
+        : [];
+      const mediaTypes =
+        supported.length > 0 || model.supportsImages !== true
+          ? supported
+          : [...PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES];
+      return [{ id, label: string(model.label).trim() || id, planModel, modelName, mediaTypes }];
+    });
     const previous = records(record(data.trajectory).steps).findLast(
       (step) => step.type === "CORTEX_STEP_TYPE_USER_INPUT",
     );
@@ -452,24 +500,121 @@ const make = Effect.gen(function* () {
     const defaultModel = string(
       record(record(catalog?.defaultOverrideModelConfig).modelOrAlias).model,
     );
-    const entry =
-      entries.find(
-        (model) =>
-          previousModel !== "" && string(record(model.modelOrAlias).model) === previousModel,
-      ) ??
-      entries.find(
-        (model) => defaultModel !== "" && string(record(model.modelOrAlias).model) === defaultModel,
-      ) ??
-      entries.find((model) => string(record(model.modelOrAlias).model) !== "");
-    const planModel = string(record(entry?.modelOrAlias).model);
-    if (planModel === "") {
+    const selected =
+      models.find((model) => model.planModel === previousModel) ??
+      models.find((model) => model.planModel === defaultModel) ??
+      models[0];
+    return { models, selected, config, planner };
+  });
+
+  const composerOptions = Effect.fn("AntigravityDesktop.composerOptions")(function* (
+    threadId: ThreadId,
+  ) {
+    const sessionId = yield* requireSession(threadId);
+    const { backend, data } = yield* findNative(sessionId);
+    const { models, selected } = yield* loadComposerOptions(backend, data);
+    return {
+      selectedModelId: selected?.id ?? null,
+      models: models.map(({ id, label, mediaTypes }) => ({ id, label, mediaTypes })),
+    };
+  });
+
+  const readNativePermission = Effect.fn("AntigravityDesktop.readNativePermission")(function* (
+    backend: Backend,
+    sessionId: string,
+  ) {
+    const data = yield* callDesktop(backend, "GetAllCascadeTrajectories", {});
+    const summary = record(data?.trajectorySummaries)[sessionId];
+    if (summary === undefined) return yield* permissionUnavailable;
+    const preset = record(record(summary).annotations).permissionPreset;
+    if (preset === undefined) return "inherit" as const;
+    const mode = (Object.keys(nativePermissionPresets) as AntigravityDesktopPermissionMode[]).find(
+      (candidate) => nativePermissionPresets[candidate] === preset,
+    );
+    if (mode === undefined) return yield* permissionUnavailable;
+    return mode;
+  });
+
+  const permission = Effect.fn("AntigravityDesktop.permission")(function* (threadId: ThreadId) {
+    const sessionId = yield* requireSession(threadId);
+    const { backend } = yield* findNative(sessionId);
+    return yield* readNativePermission(backend, sessionId);
+  });
+
+  const setPermission = Effect.fn("AntigravityDesktop.setPermission")(function* (
+    input: AntigravityDesktopPermissionInput,
+  ) {
+    const sessionId = yield* requireSession(input.threadId);
+    const ceiling = settings.managedPolicy?.limits?.maxRuntimeMode;
+    if (ceiling !== undefined && ceiling !== "full-access") {
       return yield* new AntigravityDesktopError({
-        message: "Antigravity Desktop has no available model. Check that you are signed in.",
+        message: "This environment's runtime policy does not allow changing desktop permissions.",
       });
+    }
+    const { backend } = yield* findNative(sessionId);
+    // 只合并原会话的权限预设，保留标题等其他标注以及桌面应用的项目和全局设置。
+    const result = yield* callDesktop(backend, "UpdateConversationAnnotations", {
+      cascadeId: sessionId,
+      annotations: { permissionPreset: nativePermissionPresets[input.mode] },
+      mergeAnnotations: true,
+    });
+    if (result === null) return yield* permissionUnconfirmed;
+    const confirmed = yield* readNativePermission(backend, sessionId).pipe(
+      Effect.mapError(() => permissionUnconfirmed),
+    );
+    if (confirmed !== input.mode) return yield* permissionUnconfirmed;
+    return confirmed;
+  });
+
+  const send = Effect.fn("AntigravityDesktop.send")(function* (input: AntigravityDesktopSendInput) {
+    const sessionId = yield* requireSession(input.threadId);
+    const ceiling = settings.managedPolicy?.limits?.maxRuntimeMode;
+    if (ceiling !== undefined && ceiling !== "full-access") {
+      return yield* new AntigravityDesktopError({
+        message: "This environment's runtime policy does not allow sending to the desktop app.",
+      });
+    }
+    const { backend, data } = yield* findNative(sessionId);
+    const { models, selected, config, planner } = yield* loadComposerOptions(backend, data);
+    const entry =
+      input.modelId === undefined ? selected : models.find((model) => model.id === input.modelId);
+    if (!entry) {
+      return yield* new AntigravityDesktopError({
+        message:
+          input.modelId === undefined
+            ? "Antigravity Desktop has no available model. Check that you are signed in."
+            : "The selected model is no longer available in Antigravity Desktop.",
+      });
+    }
+    const media = input.attachments ?? [];
+    let totalBytes = 0;
+    for (const attachment of media) {
+      const decoded = Buffer.from(attachment.data, "base64");
+      totalBytes += decoded.length;
+      if (
+        !entry.mediaTypes.includes(attachment.mimeType) ||
+        decoded.length === 0 ||
+        decoded.toString("base64") !== attachment.data ||
+        totalBytes > ANTIGRAVITY_DESKTOP_MEDIA_MAX_BYTES
+      ) {
+        return yield* new AntigravityDesktopError({
+          message:
+            "An attachment is invalid or unsupported by the selected Antigravity Desktop model.",
+        });
+      }
     }
     const result = yield* callDesktop(backend, "SendUserCascadeMessage", {
       cascadeId: sessionId,
       items: [{ text: input.text }],
+      ...(media.length > 0
+        ? {
+            media: media.map(({ name, mimeType, data }) => ({
+              description: name,
+              mimeType,
+              inlineData: data,
+            })),
+          }
+        : {}),
       clientMessageId: input.clientRequestId,
       deliveryStrategy: "MESSAGE_DELIVERY_STRATEGY_WHEN_IDLE",
       metadata: { ideName: "antigravity", extensionName: "antigravity" },
@@ -477,16 +622,24 @@ const make = Effect.gen(function* () {
         ...config,
         plannerConfig: {
           ...planner,
-          planModel,
-          requestedModel: { model: planModel },
-          modelName: string(entry?.modelId),
+          planModel: entry.planModel,
+          requestedModel: { model: entry.planModel },
+          modelName: entry.modelName,
         },
       },
     });
     if (result === null) return yield* missing;
   });
 
-  return AntigravityDesktopSessions.of({ list, importSession, read, send });
+  return AntigravityDesktopSessions.of({
+    list,
+    importSession,
+    read,
+    composerOptions,
+    permission,
+    setPermission,
+    send,
+  });
 });
 
 export const layer = Layer.effect(AntigravityDesktopSessions, make);

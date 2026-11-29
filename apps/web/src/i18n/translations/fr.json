@@ -13062,5 +13062,15 @@
   "85022ed0e719c5c6": "La réponse prend plus de temps que prévu. Utilisez Synchroniser pour vérifier à nouveau.",
   "0d09f6e01d1b957b": "En attente d’une réponse…",
   "6b26e0d70f47917c": "Message",
-  "bb081b4501ebd5a7": "Send"
+  "bb081b4501ebd5a7": "Send",
+  "43fdb8d079156ead": "Le modèle sélectionné ne peut pas envoyer ces pièces jointes.",
+  "a5580d0af89edecd": "Joignez jusqu’à {count} fichiers pour un total de {size} Mo.",
+  "4fa30f441f467581": "Utilise les autorisations du projet ou de l’application Antigravity.",
+  "ee382005d0a57b5e": "Demander une validation",
+  "d368ee64731cfe97": "Demande une validation avant d’exécuter une commande de terminal.",
+  "dcef801ff7dcf9e1": "Bac à sable",
+  "a2b91489b5b96e50": "Exécute les commandes dans le bac à sable s’il est disponible et demande une validation pour en sortir.",
+  "47c125cad0b2e867": "Antigravity valide les actions courantes et demande confirmation pour les actions risquées.",
+  "4472071bebce31cf": "Exécute les commandes sans confirmation lorsque les règles d’Antigravity le permettent.",
+  "26638611a78ded29": "Impossible de modifier les autorisations."
 }

@@ -18,20 +18,24 @@ import {
   useProviderRuntimeModeLimits,
 } from "../../state/runtimeModeLimits";
 
-export type RuntimeModeOption = {
-  mode: RuntimeMode;
+export type RuntimeModeOption<Mode extends string = RuntimeMode> = {
+  mode: Mode;
   disabledReason?: string;
 } & (typeof runtimeModeConfig)[RuntimeMode];
-export const ComposerFooterModeControls = memo(function ComposerFooterModeControls(props: {
-  runtimeMode: RuntimeMode;
-  runtimeModeOptions: ReadonlyArray<RuntimeModeOption>;
+
+export const ComposerFooterModeControls = memo(ComposerPermissionDropdown<RuntimeMode>);
+
+export function ComposerPermissionDropdown<Mode extends string>(props: {
+  runtimeMode: Mode;
+  runtimeModeOptions: ReadonlyArray<RuntimeModeOption<Mode>>;
   size?: "sm" | "xs";
   hidden?: boolean;
+  disabled?: boolean;
   /** How the permissions chip shows: hidden while the thread matches the user's default. */
   accessDisplay?: "label" | "icon" | "hidden";
   /** Draw the icon in the label color, not muted (the mode differs from the user's default). */
   emphasized?: boolean;
-  onRuntimeModeChange: (mode: RuntimeMode) => void;
+  onRuntimeModeChange: (mode: Mode) => void;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -66,6 +70,7 @@ export const ComposerFooterModeControls = memo(function ComposerFooterModeContro
                   ref={permissionsChipRef}
                   data-composer-shortcut="composer.mode"
                   size={size}
+                  disabled={props.disabled}
                   // Mirrors the model trigger's trailing pe-1 so the gaps on both sides of the chip match.
                   className="ps-1.5"
                   aria-label={gt("Permissions: {mode}", { mode: runtimeModeOption.label })}
@@ -100,7 +105,7 @@ export const ComposerFooterModeControls = memo(function ComposerFooterModeContro
   );
 
   return accessDisplay === "hidden" ? null : permissionsChip;
-});
+}
 
 /**
  * Permission modes as one horizontal toggle, with the shown mode named below.
@@ -108,15 +113,15 @@ export const ComposerFooterModeControls = memo(function ComposerFooterModeContro
  * and a pick closes the menu. Lives inside a Menu: the permissions chip, the model picker,
  * or the overflow menu.
  */
-export function ComposerPermissionsSection(props: {
-  runtimeMode: RuntimeMode;
-  runtimeModeOptions: ReadonlyArray<RuntimeModeOption>;
-  onRuntimeModeChange: (mode: RuntimeMode) => void;
+export function ComposerPermissionsSection<Mode extends string>(props: {
+  runtimeMode: Mode;
+  runtimeModeOptions: ReadonlyArray<RuntimeModeOption<Mode>>;
+  onRuntimeModeChange: (mode: Mode) => void;
 }) {
   const gt = useGT();
   const messages = useMessages();
   // Hover or keyboard focus previews a mode's name and description before a pick.
-  const [previewMode, setPreviewMode] = useState<RuntimeMode | null>(null);
+  const [previewMode, setPreviewMode] = useState<Mode | null>(null);
   const shownMode = previewMode ?? props.runtimeMode;
   const shown =
     props.runtimeModeOptions.find((option) => option.mode === shownMode) ??
@@ -132,7 +137,7 @@ export function ComposerPermissionsSection(props: {
       <MenuPrimitive.RadioGroup
         aria-label={gt("Permissions")}
         value={props.runtimeMode}
-        onValueChange={(value: RuntimeMode) => {
+        onValueChange={(value: Mode) => {
           if (value !== props.runtimeMode) props.onRuntimeModeChange(value);
         }}
         className="flex rounded-lg bg-input/40 p-0.5"

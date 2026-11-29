@@ -13062,5 +13062,15 @@
   "85022ed0e719c5c6": "Die Antwort dauert länger als erwartet. Über „Synchronisieren“ kannst du erneut nachsehen.",
   "0d09f6e01d1b957b": "Warte auf eine Antwort…",
   "6b26e0d70f47917c": "Message",
-  "bb081b4501ebd5a7": "Send"
+  "bb081b4501ebd5a7": "Send",
+  "43fdb8d079156ead": "Das ausgewählte Modell kann diese Anhänge nicht senden.",
+  "a5580d0af89edecd": "Hänge bis zu {count} Dateien mit insgesamt {size} MB an.",
+  "4fa30f441f467581": "Verwendet die Berechtigungen des Antigravity-Projekts oder der App.",
+  "ee382005d0a57b5e": "Bestätigung anfordern",
+  "d368ee64731cfe97": "Vor dem Ausführen von Terminalbefehlen nachfragen.",
+  "dcef801ff7dcf9e1": "Sandbox",
+  "a2b91489b5b96e50": "Befehle nach Möglichkeit in der Sandbox ausführen und außerhalb nachfragen.",
+  "47c125cad0b2e867": "Antigravity genehmigt Routineaktionen und fragt bei riskanten Aktionen nach.",
+  "4472071bebce31cf": "Befehle ohne Rückfrage ausführen, sofern Antigravitys Berechtigungsregeln dies zulassen.",
+  "26638611a78ded29": "Berechtigungen konnten nicht geändert werden."
 }

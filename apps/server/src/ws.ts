@@ -2537,6 +2537,12 @@ export const layerWsRpc = (
           authorizeEffect(AuthAccessWriteScope, antigravityDesktop.importSession(input)),
         [WS_METHODS.antigravityDesktopRead]: ({ threadId }) =>
           authorizeEffect(AuthAccessWriteScope, antigravityDesktop.read(threadId)),
+        [WS_METHODS.antigravityDesktopComposerOptions]: ({ threadId }) =>
+          authorizeEffect(AuthAccessWriteScope, antigravityDesktop.composerOptions(threadId)),
+        [WS_METHODS.antigravityDesktopPermission]: ({ threadId }) =>
+          authorizeEffect(AuthAccessWriteScope, antigravityDesktop.permission(threadId)),
+        [WS_METHODS.antigravityDesktopSetPermission]: (input) =>
+          authorizeEffect(AuthAccessWriteScope, antigravityDesktop.setPermission(input)),
         [WS_METHODS.antigravityDesktopSend]: (input) =>
           authorizeEffect(AuthAccessWriteScope, antigravityDesktop.send(input)),
         [WS_METHODS.serverListAcpRegistrySessions]: (input) =>

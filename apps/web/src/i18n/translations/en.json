@@ -13070,5 +13070,15 @@
   "85022ed0e719c5c6": "The reply is taking longer than expected. Use Sync to check again.",
   "0d09f6e01d1b957b": "Waiting for a reply…",
   "6b26e0d70f47917c": "Message",
-  "bb081b4501ebd5a7": "Send"
+  "bb081b4501ebd5a7": "Send",
+  "43fdb8d079156ead": "The selected model cannot send these attachments.",
+  "a5580d0af89edecd": "Attach up to {count} files totaling {size} MB.",
+  "4fa30f441f467581": "Use the Antigravity project or app's permission settings.",
+  "ee382005d0a57b5e": "Request review",
+  "d368ee64731cfe97": "Ask before running terminal commands.",
+  "dcef801ff7dcf9e1": "Sandbox",
+  "a2b91489b5b96e50": "Run commands in the sandbox when available and ask before running outside it.",
+  "47c125cad0b2e867": "Let Antigravity approve routine actions and ask before risky ones.",
+  "4472071bebce31cf": "Run commands without prompts where allowed by Antigravity permission rules.",
+  "26638611a78ded29": "Could not change permissions."
 }
