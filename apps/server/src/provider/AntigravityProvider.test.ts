@@ -27,7 +27,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as ProviderHostLive from "./ProviderHostLive.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
-import type { ServerProvider } from "@t3tools/contracts";
+import type { ServerProvider, ServerProviderUsageLimits } from "@t3tools/contracts";
 import {
   buildAntigravityModelsFromSession,
   makeAntigravityProvider,
@@ -145,9 +145,13 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
   const savedRuntimeModes = yield* Ref.make<ReadonlyArray<ReadonlyArray<RuntimeMode>>>([]);
   const initialProbe = yield* Deferred.make<EffectAcpSchema.InitializeResponse, ProbeError>();
   const probeCalls = yield* Ref.make(0);
+  const usageProbeCalls = yield* Ref.make(0);
   const safetyCalls = yield* Ref.make(0);
   const probe = yield* Ref.make<Effect.Effect<EffectAcpSchema.InitializeResponse, ProbeError>>(
     Deferred.await(initialProbe),
+  );
+  const usageProbe = yield* Ref.make<Effect.Effect<ServerProviderUsageLimits | undefined>>(
+    Effect.undefined,
   );
   const safety = yield* Ref.make<Effect.Effect<boolean>>(Effect.succeed(options.safe ?? true));
   const provider = yield* makeAntigravityProvider(
@@ -161,6 +165,10 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
       rememberRuntimeModes: (modes) => Ref.update(savedRuntimeModes, (saved) => [...saved, modes]),
       probe: Ref.update(probeCalls, (count) => count + 1).pipe(
         Effect.andThen(Ref.get(probe)),
+        Effect.flatten,
+      ),
+      probeUsageLimits: Ref.update(usageProbeCalls, (count) => count + 1).pipe(
+        Effect.andThen(Ref.get(usageProbe)),
         Effect.flatten,
       ),
       supportsTextGeneration: Ref.update(safetyCalls, (count) => count + 1).pipe(
@@ -187,6 +195,8 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
     provider,
     probe,
     probeCalls,
+    usageProbe,
+    usageProbeCalls,
     safety,
     safetyCalls,
     initialProbe,
@@ -1030,9 +1040,74 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       expect(yield* Ref.get(harness.probeCalls)).toBe(1);
     }),
   );
+
+  it.effect("retains a good usage reading on failure and rejects probes from before sign-out", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      yield* harness.initialize;
+      expect(yield* Ref.get(harness.usageProbeCalls)).toBe(0);
+
+      const goodLimits: ServerProviderUsageLimits = {
+        checkedAt: "2026-11-30T05:00:00.000Z",
+        windows: [
+          {
+            id: "gemini-weekly",
+            kind: "weekly",
+            label: "Weekly · Gemini",
+            usedPercent: 59,
+            resetsAt: "2026-12-03T07:09:33.000Z",
+            windowDurationMins: 10080,
+          },
+        ],
+      };
+      yield* Ref.set(harness.usageProbe, Effect.succeed(goodLimits));
+      const refreshed = yield* harness.provider.snapshot.refresh;
+      expect(yield* Ref.get(harness.usageProbeCalls)).toBe(1);
+      expect(refreshed.usageLimits).toEqual(goodLimits);
+      expect((yield* harness.provider.snapshot.getSnapshot).usageLimits).toEqual(goodLimits);
+
+      yield* Ref.set(
+        harness.usageProbe,
+        Effect.succeed({
+          checkedAt: "2026-11-30T05:05:00.000Z",
+          windows: [],
+          unavailable: { reason: "probeFailed" },
+        }),
+      );
+      const afterFailedRefresh = yield* harness.provider.snapshot.refresh;
+      expect(yield* Ref.get(harness.usageProbeCalls)).toBe(2);
+      expect(afterFailedRefresh.usageLimits).toEqual(goodLimits);
+
+      const probing = yield* Deferred.make<void>();
+      const completeProbe = yield* Deferred.make<ServerProviderUsageLimits>();
+      yield* Ref.set(
+        harness.usageProbe,
+        Deferred.succeed(probing, undefined).pipe(Effect.andThen(Deferred.await(completeProbe))),
+      );
+      const pendingRefresh = yield* harness.provider.snapshot.refresh.pipe(Effect.forkChild);
+      yield* Deferred.await(probing);
+      yield* harness.provider.onSignedOut;
+      expect((yield* harness.provider.snapshot.getSnapshot).usageLimits).toBeUndefined();
+      yield* harness.provider.onSessionStarted(started);
+      yield* Deferred.succeed(completeProbe, goodLimits);
+      const afterSignIn = yield* Fiber.join(pendingRefresh);
+      expect(afterSignIn.auth.status).toBe("authenticated");
+      expect(afterSignIn.usageLimits).toBeUndefined();
+      expect((yield* harness.provider.snapshot.getSnapshot).usageLimits).toBeUndefined();
+    }),
+  );
 });
 
 it.layer(makeLayerTest(true))("Antigravity periodic health checks", (it) => {
+  it.effect("does not invoke the CLI usage probe during periodic background checks", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      yield* harness.initialize;
+      yield* TestClock.adjust("5 minutes");
+      expect(yield* Ref.get(harness.probeCalls)).toBeGreaterThanOrEqual(2);
+      expect(yield* Ref.get(harness.usageProbeCalls)).toBe(0);
+    }),
+  );
   it.effect("rechecks a ready provider after one failed periodic check before publishing it", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();

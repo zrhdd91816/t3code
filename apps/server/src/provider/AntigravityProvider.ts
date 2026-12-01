@@ -8,6 +8,7 @@ import {
   type ServerProvider,
   type ServerProviderModel,
   type ServerProviderSlashCommand,
+  type ServerProviderUsageLimits,
 } from "@t3tools/contracts";
 import { createModelCapabilities } from "@t3tools/shared/model";
 import * as DateTime from "effect/DateTime";
@@ -17,6 +18,7 @@ import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import type * as EffectAcpErrors from "effect-acp/errors";
@@ -38,6 +40,7 @@ import {
   isCommandMissingCause,
   type ServerProviderDraft,
 } from "@t3tools/provider-core/server/snapshotProbe";
+import { resolveUsageLimitsAfterProbe } from "@t3tools/provider-core/server/usageLimits";
 
 import { antigravityThinkingConfig } from "./acp/AntigravityAcpSupport.ts";
 
@@ -204,6 +207,7 @@ interface AntigravityProviderOptions {
     EffectAcpErrors.AcpError | ProviderSetupError | AntigravityProbeIncompatibility
   >;
   readonly supportsTextGeneration: Effect.Effect<boolean>;
+  readonly probeUsageLimits?: Effect.Effect<ServerProviderUsageLimits | undefined>;
   readonly maintenanceCapabilities?: ProviderMaintenanceCapabilities;
   readonly auth?: { readonly type: string; readonly label: string };
   /** Modes the last session advertised, saved because initialize alone does not report them. */
@@ -337,7 +341,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
     const applyCheck = (state: AntigravityProviderState) => {
       if (state.authRevision !== before.authRevision) return state;
-      const { message: _previousMessage, ...draft } = state.draft;
+      const { message: _previousMessage, usageLimits: previousUsageLimits, ...draft } = state.draft;
       const previousVersion =
         initialized?.invalidatedVersion === draft.version ? null : draft.version;
       const authenticated = draft.auth.status === "authenticated";
@@ -365,7 +369,9 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
                 workspaceSnapshots: [],
                 supportsTextGeneration: false,
               }
-            : {}),
+            : previousUsageLimits !== undefined
+              ? { usageLimits: previousUsageLimits }
+              : {}),
           ...(initialized !== undefined
             ? {
                 supportsTextGeneration:
@@ -534,33 +540,39 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   const clearAccountMetadata = Effect.fn("AntigravityProvider.clearAccountMetadata")(function* () {
     if (!settings.enabled) return;
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
-    const previousModes = yield* SubscriptionRef.modify(metadata, (state) => [
-      state.draft.supportedRuntimeModes,
-      {
-        authRevision: state.authRevision + 1,
-        draft: {
-          ...state.draft,
-          auth: {
-            status: "unauthenticated",
-            ...(usesCredentials ? options.auth : {}),
+    const previous = yield* SubscriptionRef.modify(metadata, (state) => {
+      const { usageLimits: _previousUsageLimits, ...draft } = state.draft;
+      return [
+        state.draft,
+        {
+          authRevision: state.authRevision + 1,
+          draft: {
+            ...draft,
+            auth: {
+              status: "unauthenticated",
+              ...(usesCredentials ? options.auth : {}),
+            },
+            status: "warning",
+            message: signInMessage,
+            checkedAt: updatedAt,
+            models: [],
+            slashCommands: [],
+            skills: [],
+            workspaceSnapshots: [],
+            supportedRuntimeModes: RUNTIME_MODES_WITHOUT_AUTO,
+            supportsTextGeneration: false,
           },
-          status: "warning",
-          message: signInMessage,
-          checkedAt: updatedAt,
-          models: [],
-          slashCommands: [],
-          skills: [],
-          workspaceSnapshots: [],
-          supportedRuntimeModes: RUNTIME_MODES_WITHOUT_AUTO,
-          supportsTextGeneration: false,
-        },
-      } satisfies AntigravityProviderState,
-    ]);
-    yield* rememberRuntimeModes(previousModes, RUNTIME_MODES_WITHOUT_AUTO);
+        } satisfies AntigravityProviderState,
+      ] as const;
+    });
+    yield* rememberRuntimeModes(previous.supportedRuntimeModes, RUNTIME_MODES_WITHOUT_AUTO);
     discoveredSkills.clear();
     workspaceCommands.clear();
     thinkingLevels.clear();
     defaultModelSlug = undefined;
+    if (previous.usageLimits !== undefined) {
+      yield* managed.refresh;
+    }
   });
 
   const snapshotForCwd = Effect.fn("AntigravityProvider.snapshotForCwd")(function* (
@@ -594,8 +606,34 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       : { ...snapshot, skills: resolvedSkills };
   });
 
+  const usageRefreshSemaphore = yield* Semaphore.make(1);
+  const refreshUsageLimits = Effect.fn("AntigravityProvider.refreshUsageLimits")(function* () {
+    if (!settings.enabled || !options.probeUsageLimits) return;
+    const before = yield* SubscriptionRef.get(metadata);
+    if (before.draft.auth.status === "unauthenticated" && !settings.useLocalCliProfile) return;
+    const probed = yield* options.probeUsageLimits;
+    if (!probed) return;
+    yield* SubscriptionRef.update(metadata, (state) => {
+      if (state.authRevision !== before.authRevision) return state;
+      const usageLimits = resolveUsageLimitsAfterProbe({
+        published: state.draft.usageLimits,
+        probed,
+      });
+      if (Equal.equals(state.draft.usageLimits, usageLimits)) return state;
+      const { usageLimits: _previous, ...rest } = state.draft;
+      return {
+        ...state,
+        draft: usageLimits ? { ...rest, usageLimits } : rest,
+      };
+    });
+  });
+
+  const refresh = usageRefreshSemaphore.withPermits(1)(
+    refreshUsageLimits().pipe(Effect.andThen(managed.refresh)),
+  );
+
   return {
-    snapshot: { ...managed, getSnapshot },
+    snapshot: { ...managed, getSnapshot, refresh },
     onSessionStarted,
     onConfigOptionsUpdated,
     onAvailableCommands,

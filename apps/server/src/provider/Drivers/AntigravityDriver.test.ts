@@ -891,4 +891,72 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         yield* h.assertClosed;
       }),
   );
+
+  it.effect(
+    "reads usage limits from agy -p /usage --output-format json on explicit snapshot refresh",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const node = yield* HostProcess.ExecutablePath;
+        const binDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-ag-driver-usage-bin-" });
+        const agyPath = path.join(binDir, windowsHost ? "agy.cmd" : "agy");
+        const usageScript = path.join(binDir, "usage.mjs");
+        const usageJson = JSON.stringify({
+          status: "SUCCESS",
+          command: {
+            name: "usage",
+            data: {
+              groups: [
+                {
+                  name: "Gemini Models",
+                  buckets: [
+                    {
+                      id: "gemini-weekly",
+                      window: "weekly",
+                      remaining_fraction: 0.41,
+                      reset_time: "2026-12-03T07:09:33Z",
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        });
+        yield* fs.writeFileString(
+          usageScript,
+          `if (process.argv[2] !== "-p" || process.argv[3] !== "/usage") process.exit(1);
+           console.log(${JSON.stringify(usageJson)});`,
+        );
+        yield* fs.writeFileString(
+          agyPath,
+          windowsHost
+            ? `@echo off\r\n"${node}" "${usageScript}" %*\r\n`
+            : `#!/bin/sh\nexec ${shellQuote(node)} ${shellQuote(usageScript)} "$@"\n`,
+        );
+        if (!windowsHost) yield* fs.chmod(agyPath, 0o755);
+
+        const h = yield* makeHarness({
+          environment: [{ name: "PATH", value: binDir }],
+        });
+        const refreshed = yield* h.instance.snapshot.refresh;
+        expect(refreshed.usageLimits?.unavailable).toBeUndefined();
+        expect(refreshed.usageLimits?.windows).toEqual([
+          {
+            id: "gemini-weekly",
+            kind: "weekly",
+            label: "Weekly",
+            usedPercent: expect.closeTo(59, 6),
+            resetsAt: "2026-12-03T07:09:33.000Z",
+            windowDurationMins: 10080,
+          },
+        ]);
+        const launch = h.launches.find(
+          (entry) => entry.cwd && path.basename(entry.cwd).startsWith("t3-antigravity-usage-"),
+        );
+        expect(launch?.profileDirectory).toBe(h.profileDirectory);
+        expect(launch?.environment.AGY_CLI_DISABLE_AUTO_UPDATE).toBe("true");
+        yield* h.assertClosed;
+      }),
+  );
 });

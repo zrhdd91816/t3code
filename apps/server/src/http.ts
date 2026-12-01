@@ -26,7 +26,9 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as Tracer from "effect/Tracer";
 import { cast, pipe } from "effect/Function";
@@ -629,26 +631,118 @@ const decodeBuildManifest = Schema.decodeUnknownEffect(
   ),
 );
 
-const loadImmutableBuildAssets = Effect.gen(function* () {
-  const config = yield* ServerConfig.ServerConfig;
-  const staticDir =
-    config.staticDir ?? (config.devUrl ? yield* ServerConfig.resolveStaticDir() : undefined);
-  if (!staticDir) return new Set<string>();
+const MAX_RETAINED_MANIFEST_GENERATIONS = 4;
+
+interface ImmutableBuildAssetsState {
+  readonly staticRoot: string | undefined;
+  readonly manifestContents: string | undefined;
+  readonly generations: ReadonlyArray<ReadonlySet<string>>;
+  readonly assets: ReadonlySet<string>;
+}
+
+const EMPTY_IMMUTABLE_ASSETS_STATE: ImmutableBuildAssetsState = {
+  staticRoot: undefined,
+  manifestContents: undefined,
+  generations: [],
+  assets: new Set<string>(),
+};
+
+const manifestSignatureOf = (info: FileSystem.File.Info): string => {
+  const mtimeMs = Option.match(info.mtime, {
+    onNone: () => "none",
+    onSome: (date) => String(date.getTime()),
+  });
+  const inode = Option.match(info.ino, {
+    onNone: () => "none",
+    onSome: String,
+  });
+  return `${info.dev}:${inode}:${info.size}:${mtimeMs}`;
+};
+
+const statManifestSignature = Effect.fn("statManifestSignature")(function* (manifestPath: string) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const info = yield* fileSystem.stat(manifestPath).pipe(Effect.orElseSucceed(() => null));
+  return info?.type === "File" ? manifestSignatureOf(info) : undefined;
+});
+
+const reloadManifestAssets = Effect.fn("reloadManifestAssets")(function* (
+  current: ImmutableBuildAssetsState,
+  staticRoot: string,
+) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  return yield* fileSystem.readFileString(path.join(staticDir, ".vite", "manifest.json")).pipe(
-    Effect.flatMap(decodeBuildManifest),
-    Effect.map(
-      (manifest) =>
-        new Set(
-          Object.values(manifest).flatMap((entry) => [
-            entry.file,
-            ...(entry.css ?? []),
-            ...(entry.assets ?? []),
-          ]),
-        ),
-    ),
-    Effect.orElseSucceed(() => new Set<string>()),
+  const manifestPath = path.join(staticRoot, ".vite", "manifest.json");
+  const signature = yield* statManifestSignature(manifestPath);
+  if (signature === undefined) return current;
+
+  const contents = yield* fileSystem
+    .readFileString(manifestPath)
+    .pipe(Effect.orElseSucceed(() => undefined));
+  if (contents === undefined || contents === current.manifestContents) return current;
+  // 部署可能在读取过程中替换 manifest。文件未稳定时保留当前快照，留待下次请求重试。
+  if ((yield* statManifestSignature(manifestPath)) !== signature) return current;
+
+  const manifest = yield* decodeBuildManifest(contents).pipe(Effect.orElseSucceed(() => undefined));
+  if (!manifest) return current;
+
+  const generation = new Set(
+    Object.values(manifest).flatMap((entry) => [
+      entry.file,
+      ...(entry.css ?? []),
+      ...(entry.assets ?? []),
+    ]),
+  );
+  const [latest] = current.generations;
+  if (latest?.size === generation.size && [...generation].every((asset) => latest.has(asset))) {
+    return { ...current, manifestContents: contents };
+  }
+  const generations = [generation, ...current.generations].slice(
+    0,
+    MAX_RETAINED_MANIFEST_GENERATIONS,
+  );
+  return {
+    staticRoot,
+    manifestContents: contents,
+    generations,
+    assets: new Set(generations.flatMap((entry) => [...entry])),
+  } satisfies ImmutableBuildAssetsState;
+});
+
+interface ImmutableBuildAssetsCache {
+  readonly state: Ref.Ref<ImmutableBuildAssetsState>;
+  readonly reload: Semaphore.Semaphore;
+}
+
+const makeImmutableBuildAssetsRef = Effect.gen(function* () {
+  const config = yield* ServerConfig.ServerConfig;
+  const path = yield* Path.Path;
+  const staticDir =
+    config.staticDir ?? (config.devUrl ? yield* ServerConfig.resolveStaticDir() : undefined);
+  const initial = staticDir
+    ? yield* reloadManifestAssets(EMPTY_IMMUTABLE_ASSETS_STATE, path.resolve(staticDir))
+    : EMPTY_IMMUTABLE_ASSETS_STATE;
+  const state = yield* Ref.make(initial);
+  const reload = yield* Semaphore.make(1);
+  return { state, reload } satisfies ImmutableBuildAssetsCache;
+});
+
+const isImmutableBuildAsset = Effect.fn("isImmutableBuildAsset")(function* (
+  cache: ImmutableBuildAssetsCache,
+  staticRoot: string,
+  relativePath: string,
+) {
+  const current = yield* Ref.get(cache.state);
+  if (current.staticRoot === staticRoot && current.assets.has(relativePath)) return true;
+
+  return yield* cache.reload.withPermits(1)(
+    Effect.gen(function* () {
+      const stored = yield* Ref.get(cache.state);
+      const previous = stored.staticRoot === staticRoot ? stored : EMPTY_IMMUTABLE_ASSETS_STATE;
+      if (previous.assets.has(relativePath)) return true;
+      const next = yield* reloadManifestAssets(previous, staticRoot);
+      if (next !== previous) yield* Ref.set(cache.state, next);
+      return next.assets.has(relativePath);
+    }),
   );
 });
 
@@ -687,7 +781,7 @@ const SPA_FRAME_HEADERS = {
 };
 
 const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest")(
-  function* (immutableBuildAssets: ReadonlySet<string>) {
+  function* (immutableBuildAssetsRef: ImmutableBuildAssetsCache) {
     const request = yield* HttpServerRequest.HttpServerRequest;
     const url = requestUrl(request);
 
@@ -772,7 +866,7 @@ const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest")(
     const immutable =
       !isHtml &&
       /^assets\/.+-[\w-]{8}\.[^/]+$/.test(relativePath) &&
-      immutableBuildAssets.has(relativePath);
+      (yield* isImmutableBuildAsset(immutableBuildAssetsRef, staticRoot, relativePath));
     const cacheControl = immutable ? "public, max-age=31536000, immutable" : "no-cache";
     const validators = (info: FileSystem.File.Info) => {
       // Deployments can preserve HTML size and mtime while changing its bundle URLs.
@@ -847,7 +941,7 @@ const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest")(
 );
 
 export const layerStaticAndDevRoute = Layer.unwrap(
-  loadImmutableBuildAssets.pipe(
-    Effect.map((assets) => HttpRouter.add("GET", "*", handleStaticAndDevRequest(assets))),
+  makeImmutableBuildAssetsRef.pipe(
+    Effect.map((assetsRef) => HttpRouter.add("GET", "*", handleStaticAndDevRequest(assetsRef))),
   ),
 );

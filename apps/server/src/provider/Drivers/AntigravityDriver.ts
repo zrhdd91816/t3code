@@ -16,6 +16,7 @@ import {
   NodeRuntimeUnavailableError,
   nodeRuntimeUnavailableMessage,
 } from "@t3tools/shared/nodeRuntime";
+import { resolveCommandPath } from "@t3tools/shared/shell";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
@@ -75,6 +76,7 @@ import {
 } from "../../orchestration-v2/Adapters/AntigravityAdapterV2.ts";
 import { makeAcpNativeLoggerFactory } from "@t3tools/provider-acp/server/nativeLogging";
 import { ProviderDriverError } from "../Errors.ts";
+import { readAntigravityCliUsageLimits } from "../antigravityUsageLimits.ts";
 import {
   AntigravityProbeIncompatibility,
   makeAntigravityProvider,
@@ -173,8 +175,9 @@ export const AntigravityDriver: ProviderDriver<
         ? "Local Antigravity history requires the Google account sign-in method."
         : antigravityAuthConfigIssue(auth);
     const processEnvironment = yield* mergeProviderInstanceEnvironment(environment);
+    const platform = yield* HostProcess.Platform;
     const userHome = resolveAntigravityUserHome(
-      yield* HostProcess.Platform,
+      platform,
       processEnvironment,
       yield* HostProcess.HomeDirectory,
     );
@@ -291,6 +294,15 @@ export const AntigravityDriver: ProviderDriver<
           },
         };
       }
+      const spawn = yield* prepareProfileSpawn(executable, cwd, baseEnv);
+      return { executable, spawn };
+    });
+
+    const prepareProfileSpawn = Effect.fn("AntigravityDriver.prepareProfileSpawn")(function* (
+      executable: { readonly executablePath: string },
+      cwd: string,
+      baseEnv: NodeJS.ProcessEnv,
+    ) {
       const profile = yield* prepareAntigravityProfile({
         profileDirectory,
         baseEnv: processEnvironment,
@@ -336,17 +348,14 @@ export const AntigravityDriver: ProviderDriver<
               ),
             ),
       );
-      return {
-        executable,
-        spawn: buildAntigravityAcpSpawnInput({
-          installation: executable,
-          profile,
-          cwd,
-          baseEnv,
-          auth,
-          runtimeTempDirectory,
-        }),
-      };
+      return buildAntigravityAcpSpawnInput({
+        installation: executable,
+        profile,
+        cwd,
+        baseEnv,
+        auth,
+        runtimeTempDirectory,
+      });
     });
 
     const runtimeIncompatibility = Effect.fn("AntigravityDriver.runtimeIncompatibility")(function* (
@@ -686,10 +695,61 @@ export const AntigravityDriver: ProviderDriver<
       };
     });
 
+    const resolveUsageCliExecutable = Effect.fn("AntigravityDriver.resolveUsageCliExecutable")(
+      function* () {
+        const configuredBinary = settings.binaryPath?.trim();
+        if (configuredBinary) {
+          const acquired = yield* installation
+            .acquire(configuredBinary, processEnvironment)
+            .pipe(Effect.option);
+          return Option.map(acquired, (entry) => entry.executablePath);
+        }
+        const pathBinary = yield* resolveCommandPath("agy", { env: processEnvironment }).pipe(
+          Effect.provideService(HostProcess.Platform, platform),
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
+        );
+        if (pathBinary !== null) {
+          return Option.some(path.resolve(pathBinary));
+        }
+        const managed = yield* installation
+          .acquire(undefined, processEnvironment)
+          .pipe(Effect.option);
+        return Option.map(managed, (entry) => entry.executablePath);
+      },
+    );
+
+    const probeUsageLimits = Effect.fn("AntigravityDriver.probeUsageLimits")(function* () {
+      if (!antigravityAuthUsesBrowser(auth.authMethod)) return undefined;
+      return yield* Effect.scoped(
+        Effect.gen(function* () {
+          const executablePath = yield* resolveUsageCliExecutable();
+          if (Option.isNone(executablePath)) return undefined;
+          const cwd = yield* fileSystem.makeTempDirectoryScoped({
+            prefix: "t3-antigravity-usage-",
+          });
+          const usageEnvironment = useLocalCliProfile
+            ? processEnvironment
+            : (yield* prepareProfileSpawn(
+                { executablePath: executablePath.value },
+                cwd,
+                processEnvironment,
+              )).env;
+          if (usageEnvironment === undefined) return undefined;
+          return yield* readAntigravityCliUsageLimits({
+            executablePath: executablePath.value,
+            cwd,
+            environment: usageEnvironment,
+          }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+        }),
+      ).pipe(Effect.orElseSucceed(() => undefined));
+    });
+
     const provider = yield* makeAntigravityProvider(settings, {
       environment: processEnvironment,
       stampIdentity: classifyModels,
       probe,
+      probeUsageLimits: probeUsageLimits(),
       auth: { type: auth.authMethod, label: antigravityAuthLabel(auth.authMethod) },
       ...(rememberedRuntimeModes ? { rememberedRuntimeModes } : {}),
       rememberRuntimeModes: (modes) =>

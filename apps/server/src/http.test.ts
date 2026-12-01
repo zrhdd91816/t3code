@@ -659,6 +659,93 @@ it.layer(
       expect(active.size).toBe(0);
     }),
   );
+
+  it.effect(
+    "refreshes immutable asset cache headers after a hot web manifest swap without restart",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const staticDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-static-hot-manifest-" });
+        const viteDir = path.join(staticDir, ".vite");
+        const assetsDir = path.join(staticDir, "assets");
+        yield* fs.makeDirectory(viteDir, { recursive: true });
+        yield* fs.makeDirectory(assetsDir, { recursive: true });
+
+        const oldAsset = "assets/app-11111111.js";
+        const newAsset = "assets/app-22222222.js";
+        yield* fs.writeFileString(path.join(staticDir, oldAsset), 'export const v = "v1";');
+        yield* fs.writeFileString(
+          path.join(viteDir, "manifest.json"),
+          JSON.stringify({ "index.html": { file: oldAsset } }),
+        );
+        yield* fs.writeFileString(path.join(staticDir, "index.html"), "<html>v1</html>");
+
+        const request = yield* makeStaticRequest(staticDir);
+
+        const initialOld = yield* request(`/${oldAsset}`);
+        expect(initialOld.status).toBe(200);
+        expect(initialOld.headers["cache-control"]).toBe("public, max-age=31536000, immutable");
+
+        yield* fs.writeFileString(path.join(staticDir, newAsset), 'export const v = "v2";');
+        const nextManifestTmp = path.join(viteDir, ".hot-tmp.manifest.json");
+        yield* fs.writeFileString(
+          nextManifestTmp,
+          JSON.stringify({ "index.html": { file: newAsset } }),
+        );
+        yield* fs.rename(nextManifestTmp, path.join(viteDir, "manifest.json"));
+        const nextHtmlTmp = path.join(staticDir, ".hot-tmp.index.html");
+        yield* fs.writeFileString(nextHtmlTmp, "<html>v2</html>");
+        yield* fs.rename(nextHtmlTmp, path.join(staticDir, "index.html"));
+
+        const freshHtml = yield* request("/");
+        expect(freshHtml.status).toBe(200);
+        expect(yield* freshHtml.text).toBe("<html>v2</html>");
+        expect(freshHtml.headers["cache-control"]).toBe("no-cache");
+
+        const freshNew = yield* request(`/${newAsset}`);
+        expect(freshNew.status).toBe(200);
+        expect(yield* freshNew.text).toContain("v2");
+        expect(freshNew.headers["cache-control"]).toBe("public, max-age=31536000, immutable");
+
+        const retainedOld = yield* request(`/${oldAsset}`);
+        expect(retainedOld.status).toBe(200);
+        expect(yield* retainedOld.text).toContain("v1");
+        expect(retainedOld.headers["cache-control"]).toBe("public, max-age=31536000, immutable");
+
+        const unlistedAsset = "assets/unlisted-11111111.js";
+        yield* fs.writeFileString(path.join(staticDir, unlistedAsset), "export {};");
+        yield* fs.writeFileString(
+          nextManifestTmp,
+          JSON.stringify({ "index.html": { file: newAsset } }, null, 2),
+        );
+        yield* fs.rename(nextManifestTmp, path.join(viteDir, "manifest.json"));
+        expect((yield* request(`/${unlistedAsset}`)).headers["cache-control"]).toBe("no-cache");
+
+        for (const hash of ["33333333", "44444444", "55555555"]) {
+          const asset = `assets/app-${hash}.js`;
+          yield* fs.writeFileString(path.join(staticDir, asset), "export {};");
+          yield* fs.writeFileString(
+            nextManifestTmp,
+            JSON.stringify({ "index.html": { file: asset } }),
+          );
+          yield* fs.rename(nextManifestTmp, path.join(viteDir, "manifest.json"));
+          expect((yield* request(`/${asset}`)).headers["cache-control"]).toBe(
+            "public, max-age=31536000, immutable",
+          );
+          if (hash !== "55555555") {
+            expect((yield* request(`/${oldAsset}`)).headers["cache-control"]).toBe(
+              "public, max-age=31536000, immutable",
+            );
+          }
+        }
+
+        expect((yield* request(`/${oldAsset}`)).headers["cache-control"]).toBe("no-cache");
+        expect((yield* request(`/${newAsset}`)).headers["cache-control"]).toBe(
+          "public, max-age=31536000, immutable",
+        );
+      }),
+  );
 });
 
 describe("video asset byte ranges", () => {
